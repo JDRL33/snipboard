@@ -1,7 +1,8 @@
 extends Node3D
-## Escenario 3D del modo 1 jugador, estilo FPS: plaza de carton recorrible en
-## primera persona, con coberturas, muros de cajas, pueblo de fondo y bots
-## recortables que deambulan, avisan con "!" y disparan.
+## Escenario 3D del modo 1 jugador, estilo FPS: plaza grande de carton
+## recorrible en primera persona, con cajas, barriles y paredes de carton para
+## cubrirse (agacharse automatico), pueblo de fondo y bots recortables que
+## patrullan sin saber donde estas hasta que te ven.
 ## La camara vive aqui; game.gd mueve al jugador y controla su orientacion
 ## (yaw/pitch), el FOV y la colision.
 
@@ -15,36 +16,54 @@ const FOV_NORMAL := 72.0
 const FOV_SCOPE := 16.0
 const BOT_SCALE := 1.12
 const BOT_HIDE_Y := -2.35
-const PLAYER_START := Vector3(0.0, 0.0, 6.6)
+const CROUCH_EYE := 0.92
+const PLAYER_START := Vector3(0.0, 0.0, 10.8)
 const PLAYER_RADIUS := 0.42
-const BOUNDS_MIN_X := -10.7
-const BOUNDS_MAX_X := 10.7
-const BOUNDS_MIN_Z := -9.3
-const BOUNDS_MAX_Z := 8.3
+const BOUNDS_MIN_X := -16.3
+const BOUNDS_MAX_X := 16.3
+const BOUNDS_MIN_Z := -14.2
+const BOUNDS_MAX_Z := 14.2
 
 const BOT_NAMES := ["RECLUTA", "VERDE", "SARGENTO", "CAPITÁN"]
+const BOT_VIEW_RANGE := 23.0
+const BOT_VIEW_HALF := 1.082		# ~62 grados a cada lado
+const BOT_PATROL_SPEED := 1.15
+const BOT_CHASE_SPEED := 1.55
+const BOT_COVER_BOOST := 0.95
 
 const ST_RISING := 1
-const ST_ROAM := 2
-const ST_HIT := 3
-const ST_GONE := 4
+const ST_PATROL := 2
+const ST_ALERT := 3
+const ST_SEARCH := 4
+const ST_HIT := 5
+const ST_GONE := 6
 
 const OLIVE_FAR := Color("b3c08c")
 const OLIVE_MID := Color("8fa965")
 
 const COVERS := [
-	{"kind": "crate", "x": -4.7, "z": 2.1, "w": 2.15, "h": 1.16, "d": 1.0, "label": "FRÁGIL"},
-	{"kind": "barrels", "x": 4.6, "z": 1.1, "h": 1.08},
-	{"kind": "crate", "x": 0.3, "z": -1.7, "w": 2.35, "h": 1.22, "d": 1.05, "label": "SNIP"},
-	{"kind": "crate", "x": -8.1, "z": -3.6, "w": 2.0, "h": 1.1, "d": 0.95, "label": ""},
-	{"kind": "barrels", "x": -2.3, "z": -5.3, "h": 1.08},
-	{"kind": "crate", "x": 6.9, "z": -4.0, "w": 2.1, "h": 1.15, "d": 0.95, "label": ""},
-	{"kind": "barrels", "x": 8.2, "z": -7.3, "h": 1.08},
-	{"kind": "crate", "x": -4.3, "z": -7.8, "w": 2.0, "h": 1.1, "d": 0.95, "label": ""},
-	{"kind": "crate", "x": 2.0, "z": -7.2, "w": 1.9, "h": 1.05, "d": 0.9, "label": ""},
-	{"kind": "crate", "x": 9.2, "z": 4.4, "w": 1.6, "h": 1.0, "d": 0.95, "label": "SNIP"},
-	{"kind": "barrels", "x": -9.5, "z": 4.6, "h": 1.08},
-	{"kind": "crate", "x": -8.3, "z": 7.1, "w": 1.7, "h": 1.0, "d": 0.9, "label": ""},
+	{"kind": "crate", "x": -4.8, "z": 8.2, "w": 2.2, "h": 1.16, "d": 1.0, "label": "FRÁGIL"},
+	{"kind": "barrels", "x": 4.9, "z": 8.0, "h": 1.08},
+	{"kind": "wall", "x": -8.7, "z": 4.8, "w": 3.4, "h": 1.72, "label": "ZONA SEGURA"},
+	{"kind": "wall", "x": 8.9, "z": 4.2, "w": 3.4, "h": 1.72, "label": "CUBIERTO"},
+	{"kind": "crate", "x": 0.4, "z": 2.6, "w": 2.4, "h": 1.22, "d": 1.05, "label": "SNIP"},
+	{"kind": "crate", "x": -13.4, "z": 1.2, "w": 2.1, "h": 1.12, "d": 0.95, "label": ""},
+	{"kind": "barrels", "x": -6.6, "z": 0.2, "h": 1.08},
+	{"kind": "barrels", "x": 12.6, "z": -1.0, "h": 1.08},
+	{"kind": "wall", "x": -1.4, "z": -3.4, "w": 3.8, "h": 1.78, "label": "LÍNEA DE FUEGO"},
+	{"kind": "crate", "x": 5.2, "z": -2.8, "w": 2.1, "h": 1.15, "d": 0.95, "label": ""},
+	{"kind": "crate", "x": -12.0, "z": -5.2, "w": 2.0, "h": 1.1, "d": 0.95, "label": ""},
+	{"kind": "wall", "x": 10.6, "z": -7.2, "w": 3.2, "h": 1.75, "label": "ZONA SEGURA"},
+	{"kind": "barrels", "x": -7.2, "z": -8.8, "h": 1.08},
+	{"kind": "crate", "x": 1.8, "z": -8.6, "w": 2.0, "h": 1.12, "d": 0.95, "label": ""},
+	{"kind": "crate", "x": 14.0, "z": -11.2, "w": 2.0, "h": 1.12, "d": 0.95, "label": ""},
+	{"kind": "barrels", "x": 4.6, "z": -11.6, "h": 1.08},
+	{"kind": "crate", "x": -2.8, "z": -12.4, "w": 2.1, "h": 1.15, "d": 0.95, "label": "FRÁGIL"},
+	{"kind": "wall", "x": -14.2, "z": -10.4, "w": 3.4, "h": 1.75, "label": ""},
+	{"kind": "barrels", "x": -14.0, "z": 9.8, "h": 1.08},
+	{"kind": "crate", "x": 13.2, "z": 10.4, "w": 2.0, "h": 1.1, "d": 0.95, "label": "SNIP"},
+	{"kind": "crate", "x": -7.8, "z": 12.4, "w": 1.9, "h": 1.05, "d": 0.9, "label": ""},
+	{"kind": "barrels", "x": 8.2, "z": 12.5, "h": 1.08},
 ]
 
 var art: Node
@@ -54,6 +73,10 @@ var rng := RandomNumberGenerator.new()
 # Estado del jugador (lo actualiza game.gd cada fotograma)
 var player_pos := PLAYER_START
 var player_moving := 0.0
+var player_yaw := 0.0
+var player_crouch := 0.0
+var player_eye_height := EYE_HEIGHT
+var qa_alert := false
 
 # Ajustes de dificultad (game.gd los modifica durante la partida)
 var bots_enabled := false
@@ -73,6 +96,7 @@ var _rotor: Node3D
 var _vm: Node3D
 var _vm_rest := Vector3.ZERO
 var _vm_bob := Vector3.ZERO
+var _vm_crouch := 0.0
 var _vm_flash: Node3D
 var _vm_flash_t := -1.0
 var _recoil := 0.0
@@ -120,11 +144,17 @@ func reset_round() -> void:
 	_fx.clear()
 	player_pos = PLAYER_START
 	player_moving = 0.0
+	player_yaw = 0.0
+	player_crouch = 0.0
+	player_eye_height = EYE_HEIGHT
+	qa_alert = false
 	_vm_bob = Vector3.ZERO
+	_vm_crouch = 0.0
 	_spawn_cd = 0.8
 	_t = 0.0
 	bots_enabled = true
 	qa_freeze = false
+	qa_alert = false
 	max_active = 2
 	spawn_delay = 1.1
 	roam_time = 6.2
@@ -148,19 +178,68 @@ func set_motion(bob_phase: float, move_amt: float) -> void:
 	_vm_bob = Vector3(sin(bob_phase) * 0.018, -absf(sin(bob_phase)) * 0.022, 0.0) * clampf(move_amt, 0.0, 1.0)
 
 
+func set_crouch(amount: float) -> void:
+	_vm_crouch = clampf(amount, 0.0, 1.0)
+
+
+func cover_at(pos: Vector3) -> Dictionary:
+	# Devuelve la cobertura mas cercana: {crouch: 0..1, lean: Vector2 (XZ), wall: bool}.
+	# crouch crece al acercarse a cajas, barriles o paredes; el lean arrima al
+	# jugador hacia el centro de la pared cuando esta junto a un borde.
+	var best := {"crouch": 0.0, "lean": Vector2.ZERO, "wall": false}
+	var best_score := 0.0
+	for o in _obstacles:
+		var oh: float = float(o.h)
+		if oh < 0.9 or oh > 2.6:
+			continue
+		var is_box: bool = str(o.kind) == "box"
+		var cx: float = float(o.x)
+		var cz: float = float(o.z)
+		var dist := 0.0
+		if is_box:
+			var hw: float = float(o.hw)
+			var hd: float = float(o.hd)
+			var qx: float = maxf(absf(pos.x - cx) - hw, 0.0)
+			var qz: float = maxf(absf(pos.z - cz) - hd, 0.0)
+			dist = sqrt(qx * qx + qz * qz)
+		else:
+			dist = maxf(Vector2(pos.x - cx, pos.z - cz).length() - float(o.r), 0.0)
+		if dist > 1.15:
+			continue
+		var k: float = clampf(1.0 - dist / 1.15, 0.0, 1.0)
+		if k <= best_score:
+			continue
+		best_score = k
+		var lean := Vector2.ZERO
+		var is_wall: bool = is_box and bool(o.get("wall", false))
+		if is_wall:
+			var along_x: bool = float(o.hw) >= float(o.hd)
+			var along: float = (pos.x - cx) if along_x else (pos.z - cz)
+			var half_len: float = float(o.hw) if along_x else float(o.hd)
+			var edge_dist: float = absf(absf(along) - half_len)
+			if edge_dist < 0.9 and absf(along) > 0.15:
+				var toward: float = -signf(along)
+				var off: float = 0.26 * clampf(1.0 - edge_dist / 0.9, 0.0, 1.0)
+				lean = Vector2(toward * off, 0.0) if along_x else Vector2(0.0, toward * off)
+		best = {"crouch": k, "lean": lean, "wall": is_wall}
+	return best
+
+
 func active_bot_count() -> int:
 	var n := 0
 	for b in _bots:
-		if int(b.state) == ST_ROAM or int(b.state) == ST_RISING:
+		var st: int = int(b.state)
+		if st != ST_HIT and st != ST_GONE:
 			n += 1
 	return n
 
 
 func active_bot() -> Dictionary:
 	# Primer bot visible y con linea de vision libre (para el piloto de QA)
-	var eye := player_pos + Vector3(0.0, EYE_HEIGHT, 0.0)
+	var eye := player_pos + Vector3(0.0, player_eye_height, 0.0)
 	for b in _bots:
-		if int(b.state) != ST_ROAM:
+		var st: int = int(b.state)
+		if st != ST_PATROL and st != ST_ALERT:
 			continue
 		var node: Node3D = b.node
 		var origin := Vector3(node.position.x, node.position.y + 1.3 * BOT_SCALE, node.position.z)
@@ -222,8 +301,9 @@ func _point_blocked(x: float, z: float, margin: float, check_bounds: bool = true
 	return false
 
 
-func _has_los(a: Vector3, b: Vector3) -> bool:
+func _has_los(a: Vector3, b: Vector3, boost_near_b: float = 0.0) -> bool:
 	# True si el segmento a->b no lo corta ninguna cobertura por debajo de su altura.
+	# boost_near_b: altura extra para coberturas pegadas a b (agachado tras ellas).
 	var dx: float = b.x - a.x
 	var dz: float = b.z - a.z
 	var dy: float = b.y - a.y
@@ -232,6 +312,16 @@ func _has_los(a: Vector3, b: Vector3) -> bool:
 		return true
 	for o in _obstacles:
 		var oh: float = float(o.h)
+		if boost_near_b > 0.0:
+			var near_d := 0.0
+			if str(o.kind) == "box":
+				var qx2: float = maxf(absf(b.x - float(o.x)) - float(o.hw), 0.0)
+				var qz2: float = maxf(absf(b.z - float(o.z)) - float(o.hd), 0.0)
+				near_d = sqrt(qx2 * qx2 + qz2 * qz2)
+			else:
+				near_d = maxf(Vector2(b.x - float(o.x), b.z - float(o.z)).length() - float(o.r), 0.0)
+			if near_d < 1.9:
+				oh += boost_near_b
 		if str(o.kind) == "box":
 			var cx: float = float(o.x)
 			var cz: float = float(o.z)
@@ -352,7 +442,7 @@ func player_fire(spread_deg: float = 0.0) -> Dictionary:
 	var best: Dictionary = {}
 	for b in _bots:
 		var st: int = int(b.state)
-		if st != ST_ROAM and st != ST_RISING:
+		if st != ST_PATROL and st != ST_ALERT and st != ST_RISING:
 			continue
 		var node: Node3D = b.node
 		var base_y: float = node.position.y
@@ -395,7 +485,7 @@ func qa_spawn(pts: Array) -> void:
 	for p in pts:
 		var b: Dictionary = spawn_bot(Vector3(float(p.get("x", 0.0)), 0.0, float(p.get("z", 0.0))), int(p.get("variant", -1)), true)
 		if not b.is_empty():
-			b.state = ST_ROAM
+			b.state = ST_PATROL
 			b.timer = 999.0
 			b.fire_t = 999.0
 
@@ -425,21 +515,22 @@ func _build_environment() -> void:
 
 
 func _build_sky() -> void:
-	var sky: MeshInstance3D = art.quad(Vector2(130, 60), art.textured_unshaded(art.tex("sky")), Vector3(0, 11.0, -37.0), Vector3.ZERO, self, "Sky")
+	var sky: MeshInstance3D = art.quad(Vector2(180, 66), art.textured_unshaded(art.tex("sky")), Vector3(0, 12.0, -45.0), Vector3.ZERO, self, "Sky")
 	sky.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Sol por capas
-	var sx := 13.5
-	var sy := 10.5
-	art.cutout(art.circle_points(4.5, Vector2.ZERO, 48), 0.05, Color("fbe0ae"), Vector3(sx, sy, -36.0), Vector3.ZERO, self, 0.0, {"tex": "paper"})
-	art.cutout(art.circle_points(3.25, Vector2.ZERO, 44), 0.06, Color("f7bd4f"), Vector3(sx, sy, -35.8), Vector3.ZERO, self, 0.0, {"tex": "paper"})
-	art.cutout(art.circle_points(2.4, Vector2.ZERO, 40), 0.06, Color("ffe29a"), Vector3(sx, sy, -35.6), Vector3.ZERO, self, 0.0, {"tex": "paper"})
+	var sx := 16.5
+	var sy := 11.0
+	art.cutout(art.circle_points(4.5, Vector2.ZERO, 48), 0.05, Color("fbe0ae"), Vector3(sx, sy, -44.0), Vector3.ZERO, self, 0.0, {"tex": "paper"})
+	art.cutout(art.circle_points(3.25, Vector2.ZERO, 44), 0.06, Color("f7bd4f"), Vector3(sx, sy, -43.8), Vector3.ZERO, self, 0.0, {"tex": "paper"})
+	art.cutout(art.circle_points(2.4, Vector2.ZERO, 40), 0.06, Color("ffe29a"), Vector3(sx, sy, -43.6), Vector3.ZERO, self, 0.0, {"tex": "paper"})
 
 	var data := [
-		[Vector3(-11.0, 15.0, -34.0), 5.2, Color("fff1da"), 0.55, 0.07, 0.0],
-		[Vector3(2.0, 18.5, -33.0), 6.0, Color("ffe9cc"), 0.6, 0.055, 1.7],
-		[Vector3(-25.0, 12.0, -31.0), 4.6, Color("fff1da"), 0.5, 0.08, 3.1],
-		[Vector3(29.0, 13.0, -33.0), 5.4, Color("ffe9cc"), 0.6, 0.06, 4.4],
-		[Vector3(10.0, 22.0, -35.0), 4.0, Color("fff1da"), 0.45, 0.09, 5.2],
+		[Vector3(-14.0, 15.5, -41.5), 5.2, Color("fff1da"), 0.55, 0.07, 0.0],
+		[Vector3(2.5, 19.0, -40.5), 6.0, Color("ffe9cc"), 0.6, 0.055, 1.7],
+		[Vector3(-32.0, 12.5, -39.0), 4.6, Color("fff1da"), 0.5, 0.08, 3.1],
+		[Vector3(36.0, 13.5, -40.5), 5.4, Color("ffe9cc"), 0.6, 0.06, 4.4],
+		[Vector3(12.0, 22.0, -42.5), 4.0, Color("fff1da"), 0.45, 0.09, 5.2],
+		[Vector3(-24.0, 21.0, -42.0), 4.6, Color("ffe9cc"), 0.5, 0.07, 2.4],
 	]
 	for d in data:
 		var p: Vector3 = d[0]
@@ -472,19 +563,20 @@ func _build_hill(z: float, tint: Color, base_y: float, peaks: Array, width: floa
 
 func _build_backdrop() -> void:
 	# Colinas lejanas
-	var far_peaks := [[-36.0, 9.3, 15.0], [-16.5, 7.2, 12.0], [1.5, 5.4, 10.5], [18.7, 8.1, 12.7], [37.5, 9.6, 15.0]]
-	_build_hill(-30.0, OLIVE_FAR, 0.6, far_peaks, 135.0, 0.25, 0.10)
+	var far_peaks := [[-42.0, 10.0, 17.0], [-19.5, 7.6, 13.0], [1.5, 5.6, 11.0], [22.0, 8.6, 14.0], [44.0, 10.4, 17.0]]
+	_build_hill(-38.0, OLIVE_FAR, 0.6, far_peaks, 160.0, 0.25, 0.10)
 	# Colinas medias
-	var mid_peaks := [[-30.0, 8.4, 12.7], [-13.5, 6.3, 9.7], [3.7, 4.8, 9.0], [17.2, 6.6, 9.7], [33.0, 8.7, 12.0]]
-	_build_hill(-22.0, OLIVE_MID, 0.2, mid_peaks, 110.0, 0.26, 0.10)
+	var mid_peaks := [[-34.0, 8.6, 13.5], [-15.0, 6.5, 10.0], [4.0, 4.9, 9.0], [20.0, 6.8, 10.0], [38.0, 9.0, 13.0]]
+	_build_hill(-30.0, OLIVE_MID, 0.2, mid_peaks, 130.0, 0.26, 0.10)
 
 	# Pinos detras de las casas
 	var pines_back := [
-		[-23.0, -19.0, 7.2, Color("6e8a55")], [-19.5, -18.4, 6.0, Color("7d9660")],
-		[-14.0, -18.6, 6.8, Color("6e8a55")], [-9.0, -18.4, 5.8, Color("7d9660")],
-		[0.6, -18.8, 6.4, Color("6e8a55")], [9.2, -18.6, 6.6, Color("7d9660")],
-		[14.0, -18.2, 5.8, Color("6e8a55")], [19.6, -18.8, 7.0, Color("7d9660")],
-		[23.2, -18.5, 7.4, Color("6e8a55")],
+		[-27.5, -24.4, 7.4, Color("6e8a55")], [-23.6, -24.0, 6.2, Color("7d9660")],
+		[-17.5, -24.6, 7.0, Color("6e8a55")], [-12.5, -24.2, 6.0, Color("7d9660")],
+		[-7.0, -24.8, 6.6, Color("6e8a55")], [0.6, -24.6, 6.4, Color("7d9660")],
+		[8.2, -24.4, 6.8, Color("6e8a55")], [13.4, -24.7, 6.0, Color("7d9660")],
+		[19.5, -24.3, 7.1, Color("6e8a55")], [25.5, -24.6, 6.6, Color("7d9660")],
+		[29.5, -24.2, 7.4, Color("6e8a55")],
 	]
 	for p in pines_back:
 		var pine: Node3D = art.make_pine(float(p[2]), p[3] as Color)
@@ -492,42 +584,45 @@ func _build_backdrop() -> void:
 		add_child(pine)
 
 	# Molino de viento detras, a la izquierda
-	var wm: Node3D = art.make_windmill(7.4)
-	wm.position = Vector3(-18.6, -0.2, -17.8)
+	var wm: Node3D = art.make_windmill(7.8)
+	wm.position = Vector3(-23.5, -0.2, -23.0)
 	add_child(wm)
 	_rotor = wm.get_node("Rotor")
 
 	# Casas de carton del pueblo (mas grandes y al fondo)
 	var houses := [
 		# x, ancho, alto, pared, tejado, alto_tejado, estilo
-		[-18.0, 3.9, 3.5, art.KRAFT_DARK, art.RED, 1.3, 0],
-		[-13.9, 3.8, 4.55, art.CREAM, art.TEAL, 1.5, 1],
-		[-9.6, 4.35, 3.8, art.KRAFT, art.MUSTARD, 1.24, 2],
-		[-5.1, 4.2, 4.95, art.PAPER, art.RED, 1.56, 0],
-		[-0.6, 4.35, 3.65, art.KRAFT_LIGHT, art.TEAL, 1.3, 1],
-		[4.1, 4.5, 4.3, art.KRAFT, art.RED, 1.37, 2],
-		[8.7, 3.9, 3.65, art.CREAM, art.MUSTARD, 1.43, 0],
-		[13.1, 4.35, 4.55, art.KRAFT_DARK, art.TEAL, 1.5, 1],
-		[17.8, 3.9, 3.4, art.KRAFT, art.RED, 1.24, 2],
+		[-24.6, 3.9, 3.5, art.KRAFT_DARK, art.RED, 1.3, 0],
+		[-18.6, 3.9, 3.5, art.KRAFT_DARK, art.RED, 1.3, 0],
+		[-14.3, 3.8, 4.55, art.CREAM, art.TEAL, 1.5, 1],
+		[-10.0, 4.35, 3.8, art.KRAFT, art.MUSTARD, 1.24, 2],
+		[-5.4, 4.2, 4.95, art.PAPER, art.RED, 1.56, 0],
+		[-0.7, 4.35, 3.65, art.KRAFT_LIGHT, art.TEAL, 1.3, 1],
+		[4.2, 4.5, 4.3, art.KRAFT, art.RED, 1.37, 2],
+		[8.9, 3.9, 3.65, art.CREAM, art.MUSTARD, 1.43, 0],
+		[13.4, 4.35, 4.55, art.KRAFT_DARK, art.TEAL, 1.5, 1],
+		[18.2, 3.9, 3.4, art.KRAFT, art.RED, 1.24, 2],
+		[23.6, 4.3, 4.1, art.KRAFT_LIGHT, art.TEAL, 1.4, 1],
 	]
 	for i in houses.size():
 		var h: Array = houses[i]
 		_house(float(h[0]), float(h[1]), float(h[2]), h[3] as Color, h[4] as Color, float(h[5]), int(h[6]), i)
 	# Torre del reloj en la casa central izquierda
-	_clock(-4.6, 6.75, -15.05, 1.3)
+	_clock(-4.9, 6.75, -21.05, 1.3)
 
 	# Cerca de estacas tras los muros
-	_picket_fence(-21.0, 21.0, -12.3, 2.05)
+	_picket_fence(-29.0, 29.0, -18.4, 2.05)
 
 	# Pinos en los laterales, fuera de la plaza
-	for p in [[-15.6, -7.2, 4.4, "5f7d43"], [-15.2, 1.4, 3.4, "6b8b4b"], [15.6, -7.6, 4.6, "5f7d43"], [15.4, 1.0, 3.2, "6b8b4b"]]:
+	for p in [[-20.6, -13.0, 4.8, "5f7d43"], [-20.4, -3.0, 3.8, "6b8b4b"], [-20.8, 7.0, 4.4, "5f7d43"],
+			[20.6, -13.4, 5.0, "5f7d43"], [20.4, -2.6, 3.6, "6b8b4b"], [20.8, 6.6, 4.2, "6b8b4b"], [20.5, 15.5, 4.6, "5f7d43"], [-20.5, 15.5, 4.6, "5f7d43"]]:
 		var pine2: Node3D = art.make_pine(float(p[2]), Color(str(p[3])))
 		pine2.position = Vector3(float(p[0]), 0.0, float(p[1]))
 		add_child(pine2)
 
 
 func _house(x: float, w: float, h: float, wall: Color, roof: Color, roof_h: float, style: int, idx: int) -> void:
-	var z := -15.5
+	var z := -21.5
 	var body: PackedVector2Array = art.rounded_rect_points(x - w * 0.5, 0.0, x + w * 0.5, h, 0.09, 2)
 	art.cutout(body, 0.4, wall, Vector3(0, 0, z), Vector3.ZERO, self, 0.085, {"tex": "board", "uv": 0.8})
 	# Tejado triangular desalineado a proposito
@@ -639,14 +734,15 @@ func _bunting_line(x0: float, y0: float, x1: float, y1: float, z: float, sag: fl
 
 
 func _build_bunting() -> void:
-	# Postes y guirnaldas: una al fondo y otra cruzando la plaza por lo alto
-	for px in [-11.6, 11.6]:
-		for pz in [-10.2, 1.0]:
+	# Postes y guirnaldas: al fondo, cruzando la plaza y junto a la entrada
+	for px in [-16.1, 16.1]:
+		for pz in [-14.4, 1.0, 13.4]:
 			var zoff := -0.04 if pz < 0.0 else 0.04
 			art.cutout(art.rounded_rect_points(px - 0.13, 0.0, px + 0.13, 5.7, 0.05, 3), 0.22, art.KRAFT_DARK, Vector3(0, 0, pz + zoff), Vector3.ZERO, self, 0.06)
 			art.cutout(art.circle_points(0.24, Vector2(px, 5.76), 16), 0.24, art.MUSTARD, Vector3(0, 0, pz + zoff + 0.02), Vector3.ZERO, self, 0.055, {"tex": "paper"})
-	_bunting_line(-11.6, 5.5, 11.6, 5.5, -10.2, 0.95, 19, 0)
-	_bunting_line(-11.6, 5.45, 11.6, 5.45, 1.0, 1.15, 21, 1)
+	_bunting_line(-16.1, 5.5, 16.1, 5.5, -14.1, 1.0, 27, 0)
+	_bunting_line(-16.1, 5.45, 16.1, 5.45, 0.9, 1.2, 27, 1)
+	_bunting_line(-16.1, 5.5, 16.1, 5.5, 13.2, 1.0, 25, 2)
 
 
 func _build_covers() -> void:
@@ -654,7 +750,10 @@ func _build_covers() -> void:
 		var c: Dictionary = COVERS[i]
 		var x: float = float(c.x)
 		var z: float = float(c.z)
-		if str(c.kind) == "crate":
+		var kind: String = str(c.kind)
+		if kind == "wall":
+			_build_wall(c, i)
+		elif kind == "crate":
 			var w: float = float(c.w)
 			var h: float = float(c.h)
 			var d: float = float(c.d)
@@ -670,7 +769,7 @@ func _build_covers() -> void:
 			_obstacles.append({"kind": "box", "x": x, "z": z, "hw": w * 0.5, "hd": d * 0.5, "h": h})
 			_obstacles.append({"kind": "box", "x": sx, "z": sz, "hw": 0.38, "hd": 0.36, "h": 0.58})
 			art.blob_shadow(self, Vector3(x, 0.015, z), w * 1.3, d * 1.85, 0.4)
-		else:
+		elif kind == "barrels":
 			var hh: float = float(c.get("h", 1.08))
 			for bx in [-0.56, 0.56]:
 				var bx0: float = x + bx
@@ -684,40 +783,71 @@ func _build_covers() -> void:
 			art.blob_shadow(self, Vector3(x, 0.015, z), 2.3, 1.35, 0.4)
 
 
+func _build_wall(c: Dictionary, i: int) -> void:
+	# Pared de carton para esconderse: panel alto con patas y refuerzos.
+	var x: float = float(c.x)
+	var z: float = float(c.z)
+	var w: float = float(c.get("w", 3.2))
+	var h: float = float(c.get("h", 1.72))
+	var half: float = w * 0.5
+	var color: Color = [Color("d9a267"), Color("c98f55"), Color("e6b982")][i % 3]
+	var panel: PackedVector2Array = art.rounded_rect_points(x - half, 0.0, x + half, h, 0.06, 2)
+	art.cutout(panel, 0.20, color, Vector3(0, 0, z), Vector3.ZERO, self, 0.075, {"tex": "board", "uv": 0.9})
+	# Marco de refuerzo
+	art.cutout(art.rect_points(x - half - 0.05, h - 0.16, x + half + 0.05, h + 0.05), 0.26, art.KRAFT_DEEP, Vector3(0, 0, z - 0.02), Vector3.ZERO, self, 0.05, {"tex": "paper"})
+	art.cutout(art.rect_points(x - half - 0.05, 0.0, x + half + 0.05, 0.18), 0.26, art.KRAFT_DEEP, Vector3(0, 0, z - 0.02), Vector3.ZERO, self, 0.05, {"tex": "paper"})
+	# Cinta adhesiva en las esquinas y cartel
+	for sx in [-1.0, 1.0]:
+		var tape: MeshInstance3D = art.quad(Vector2(0.42, 0.14), art.textured_unshaded(art.tex("tape")), Vector3(x + sx * (half - 0.08), h - 0.24, z + 0.12), Vector3(0, 0, 38.0 * sx), self, "Tape")
+		tape.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var label: String = str(c.get("label", ""))
+	if label != "":
+		art.stamp(self, label, Vector3(x, h * 0.56, z + 0.13), 0.19, art.INK)
+	else:
+		# Rayas de carton corrugado
+		for k in 3:
+			art.cutout(art.rect_points(x - half * 0.6, h * (0.30 + 0.16 * k), x + half * 0.6, h * (0.30 + 0.16 * k) + 0.035), 0.03, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.35), Vector3(0, 0, z + 0.11), Vector3.ZERO, self, 0.0)
+	# Patas de apoyo
+	for sx2 in [-half * 0.72, half * 0.72]:
+		art.add_crate(self, Vector3(x + sx2, 0.0, z + 0.34), Vector3(0.52, 0.34, 0.46), art.KRAFT_DARK, "", 0.0)
+	art.blob_shadow(self, Vector3(x, 0.015, z + 0.15), w * 1.2, 1.15, 0.38)
+	_obstacles.append({"kind": "box", "x": x, "z": z, "hw": half, "hd": 0.24, "h": h, "wall": true})
+
+
 func _build_props() -> void:
 	# Cartel de "CAMPO DE TIRO" al fondo a la izquierda
 	var sign := Node3D.new()
-	sign.position = Vector3(-9.6, 0.0, -9.0)
+	sign.position = Vector3(-14.6, 0.0, -13.4)
 	add_child(sign)
 	art.cutout(art.rect_points(-0.09, 0.0, 0.09, 2.6), 0.14, art.KRAFT_DEEP, Vector3.ZERO, Vector3.ZERO, sign, 0.05)
 	art.cutout(art.rounded_rect_points(-1.45, 1.95, 1.45, 3.0, 0.1, 3), 0.14, art.KRAFT_LIGHT, Vector3(0, 0, 0.05), Vector3.ZERO, sign, 0.06, {"tex": "paper"})
 	art.stamp(sign, "CAMPO DE TIRO", Vector3(0.0, 2.48, 0.15), 0.27, art.INK)
 
 	# Latas y cajas pequenas sueltas junto a los muros
-	art.add_crate(self, Vector3(-10.0, 0.0, -8.4), Vector3(0.84, 0.68, 0.74), art.KRAFT_DARK, "", 12.0)
-	art.make_can_decor(self, Vector3(-10.0, 0.68, -8.4), art.MUSTARD)
-	art.add_crate(self, Vector3(10.0, 0.0, -8.6), Vector3(0.8, 0.62, 0.72), art.KRAFT, "", -9.0)
-	art.make_can_decor(self, Vector3(10.0, 0.62, -8.6), art.TEAL)
-	for p in [[-6.2, 8.0, "RED"], [6.9, 7.7, "TEAL"], [-0.6, 7.9, "MUSTARD"]]:
+	art.add_crate(self, Vector3(-15.0, 0.0, -13.2), Vector3(0.84, 0.68, 0.74), art.KRAFT_DARK, "", 12.0)
+	art.make_can_decor(self, Vector3(-15.0, 0.68, -13.2), art.MUSTARD)
+	art.add_crate(self, Vector3(15.0, 0.0, -13.3), Vector3(0.8, 0.62, 0.72), art.KRAFT, "", -9.0)
+	art.make_can_decor(self, Vector3(15.0, 0.62, -13.3), art.TEAL)
+	for p in [[-10.5, 12.6, "RED"], [11.0, 12.8, "TEAL"], [-1.2, 13.2, "MUSTARD"], [-15.2, 3.2, "RED"], [15.3, 3.6, "MUSTARD"], [15.0, -4.4, "TEAL"], [-15.2, -9.0, "RED"], [2.0, -13.4, "TEAL"]]:
 		art.make_can_decor(self, Vector3(float(p[0]), 0.0, float(p[1])), art.get(str(p[2])), 1.0)
 
 
 func _build_perimeter() -> void:
-	# Muros de cajas de carton alrededor de la plaza
-	for i in 11:
-		var cx: float = -13.5 + i * 2.7
+	# Muros de cajas de carton alrededor de la plaza grande
+	for i in 15:
+		var cx: float = -18.9 + i * 2.7
 		var tint: Color = [art.KRAFT, art.KRAFT_LIGHT, art.KRAFT_DARK][i % 3]
 		var lbl: String = "SNIP" if i % 4 == 1 else ("FRÁGIL" if i % 4 == 3 else "")
-		art.add_crate(self, Vector3(cx, 0.0, -11.4 + (0.12 if i % 2 == 0 else -0.05)), Vector3(2.62, 1.78 + (0.18 if i % 3 == 1 else 0.0), 0.95), tint, lbl, 0.0)
+		art.add_crate(self, Vector3(cx, 0.0, -15.4 + (0.12 if i % 2 == 0 else -0.05)), Vector3(2.62, 1.8 + (0.2 if i % 3 == 1 else 0.0), 0.95), tint, lbl, 0.0)
 	for side in [-1.0, 1.0]:
-		var wx: float = 12.6 * side
-		for i in 8:
-			var cz: float = -9.6 + i * 2.72
+		var wx: float = 17.4 * side
+		for i in 11:
+			var cz: float = -14.2 + i * 2.72
 			var tint2: Color = [art.KRAFT_LIGHT, art.KRAFT, art.KRAFT_DARK][i % 3]
-			art.add_crate(self, Vector3(wx + (0.1 * side if i % 2 == 0 else 0.0), 0.0, cz), Vector3(2.62, 1.62 + (0.2 if i % 3 == 2 else 0.0), 0.95), tint2, "", 90.0)
-	for i in 10:
-		var cx2: float = -12.2 + i * 2.72
-		art.add_crate(self, Vector3(cx2, 0.0, 10.6), Vector3(2.64, 1.72, 0.95), [art.KRAFT, art.KRAFT_DARK, art.KRAFT_LIGHT][i % 3], "", 0.0)
+			art.add_crate(self, Vector3(wx + (0.1 * side if i % 2 == 0 else 0.0), 0.0, cz), Vector3(2.62, 1.66 + (0.22 if i % 3 == 2 else 0.0), 0.95), tint2, "SNIP" if i % 5 == 2 else "", 90.0)
+	for i in 14:
+		var cx2: float = -17.6 + i * 2.72
+		art.add_crate(self, Vector3(cx2, 0.0, 15.4), Vector3(2.64, 1.76, 0.95), [art.KRAFT, art.KRAFT_DARK, art.KRAFT_LIGHT][i % 3], "FRÁGIL" if i % 4 == 0 else "", 180.0)
 
 
 func _build_camera() -> void:
@@ -764,29 +894,66 @@ func _build_viewmodel() -> void:
 
 
 # ================================================================== Bots
+func _visible_from_player(p: Vector3) -> bool:
+	# True si un bot en p entra en el campo de vision del jugador y tiene linea de vision.
+	var eye: Vector3 = player_pos + Vector3(0.0, player_eye_height, 0.0)
+	var target := Vector3(p.x, 1.35, p.z)
+	var d: Vector3 = target - eye
+	var flat: float = sqrt(d.x * d.x + d.z * d.z)
+	if flat < 0.01 or flat > 27.0:
+		return false
+	var yr: float = deg_to_rad(player_yaw)
+	var fx: float = -sin(yr)
+	var fz: float = -cos(yr)
+	var dot: float = (d.x * fx + d.z * fz) / flat
+	if dot < cos(deg_to_rad(56.0)):
+		return false
+	return _has_los(eye, target)
+
+
 func _random_spawn_point() -> Vector3:
-	var best := Vector3(0.0, 0.0, -4.0)
-	for tries in 40:
-		var x: float = rng.randf_range(-9.8, 9.8)
-		var z: float = rng.randf_range(-8.4, 5.4)
+	var eye: Vector3 = player_pos + Vector3(0.0, player_eye_height, 0.0)
+	if qa_alert:
+		# Solo para la prueba automatica de derrota: delante y a la vista.
+		for tries in 40:
+			var ang: float = deg_to_rad(player_yaw) + rng.randf_range(-0.5, 0.5)
+			var dist: float = rng.randf_range(7.0, 11.0)
+			var xa: float = clampf(player_pos.x - sin(ang) * dist, BOUNDS_MIN_X + 1.0, BOUNDS_MAX_X - 1.0)
+			var za: float = clampf(player_pos.z - cos(ang) * dist, BOUNDS_MIN_Z + 1.0, BOUNDS_MAX_Z - 1.0)
+			if _point_blocked(xa, za, 0.95, true):
+				continue
+			if not _has_los(Vector3(xa, 1.5, za), eye):
+				continue
+			return Vector3(xa, 0.0, za)
+	# Aparecer donde el jugador NO lo vea y desde donde el bot tampoco vea al jugador.
+	for tries in 90:
+		var x: float = rng.randf_range(-15.1, 15.1)
+		var z: float = rng.randf_range(-13.0, 13.0)
 		if _point_blocked(x, z, 0.95, true):
 			continue
 		var dist: float = Vector2(x - player_pos.x, z - player_pos.z).length()
-		if dist < 6.2 or dist > 17.5:
+		if dist < 7.5 or dist > 28.0:
 			continue
-		if not _has_los(Vector3(x, 1.5, z), player_pos + Vector3(0.0, EYE_HEIGHT, 0.0)):
+		if _visible_from_player(Vector3(x, 0.0, z)):
+			continue
+		if _has_los(Vector3(x, 1.55 * BOT_SCALE, z), eye):
 			continue
 		return Vector3(x, 0.0, z)
-	# Sin sitio ideal: cualquiera libre a una distancia razonable
-	for tries in 40:
-		var x2: float = rng.randf_range(-9.8, 9.8)
-		var z2: float = rng.randf_range(-8.4, 5.4)
+	# Reserva: detras del jugador y sin linea de vision
+	var yr: float = deg_to_rad(player_yaw)
+	var bx: float = sin(yr)
+	var bz: float = cos(yr)
+	for tries in 80:
+		var r: float = rng.randf_range(8.0, 16.0)
+		var side: float = rng.randf_range(-1.0, 1.0) * r * 0.75
+		var x2: float = clampf(player_pos.x + bx * r + bz * side, BOUNDS_MIN_X + 1.0, BOUNDS_MAX_X - 1.0)
+		var z2: float = clampf(player_pos.z + bz * r - bx * side, BOUNDS_MIN_Z + 1.0, BOUNDS_MAX_Z - 1.0)
 		if _point_blocked(x2, z2, 0.95, true):
 			continue
-		if Vector2(x2 - player_pos.x, z2 - player_pos.z).length() < 5.5:
+		if _has_los(Vector3(x2, 1.55 * BOT_SCALE, z2), eye):
 			continue
 		return Vector3(x2, 0.0, z2)
-	return best
+	return Vector3(-12.0, 0.0, -12.0)
 
 
 func spawn_bot(point: Vector3 = Vector3.INF, variant: int = -1, instant: bool = false) -> Dictionary:
@@ -799,10 +966,14 @@ func spawn_bot(point: Vector3 = Vector3.INF, variant: int = -1, instant: bool = 
 	node.name = "Bot"
 	add_child(node)
 	node.position = Vector3(p.x, 0.0 if instant else BOT_HIDE_Y, p.z)
-	var ddx: float = player_pos.x - p.x
-	var ddz: float = player_pos.z - p.z
-	if absf(ddx) + absf(ddz) > 0.01:
-		node.rotation.y = atan2(ddx, ddz)
+	# Orientacion: los bots normales aparecen de espaldas o mirando a otro lado;
+	# los de QA miran al jugador para las capturas.
+	var yaw: float = 0.0
+	if instant or qa_alert:
+		yaw = atan2(player_pos.x - p.x, player_pos.z - p.z)
+	else:
+		yaw = rng.randf_range(-PI, PI)
+	node.rotation.y = yaw
 
 	var target: Node3D = art.make_target(variant)
 	target.name = "Target"
@@ -835,25 +1006,32 @@ func spawn_bot(point: Vector3 = Vector3.INF, variant: int = -1, instant: bool = 
 	bang.visible = false
 	node.add_child(bang)
 
+	var alerted: bool = (not instant) and qa_alert
 	var b := {
 		"node": node,
 		"target": target,
 		"flash": flash,
 		"bang": bang,
 		"variant": variant,
-		"state": ST_ROAM if instant else ST_RISING,
+		"state": ST_ALERT if alerted else (ST_PATROL if instant else ST_RISING),
 		"t": 0.0,
-		"timer": 999.0 if instant else 0.0,
-		"fire_t": 999.0 if instant else bot_first_shot,
+		"timer": 999.0,
+		"fire_t": bot_first_shot if alerted else 999.0,
 		"flash_t": -1.0,
+		"yaw": yaw,
 		"tx": p.x,
 		"tz": p.z,
-		"roam_t": rng.randf_range(0.8, 2.0),
+		"roam_t": 0.0,
 		"walk": rng.randf_range(0.0, TAU),
-		"moving": 0.0,
-		"no_los_t": 0.0,
+		"phase": rng.randf_range(0.0, TAU),
+		"last_seen": player_pos,
+		"lost_t": 0.0,
+		"search_t": 0.0,
+		"sees": alerted,
 	}
 	_bots.append(b)
+	if instant:
+		_bot_pick_patrol(b)
 	return b
 
 
@@ -864,28 +1042,190 @@ func _remove_bot(b: Dictionary) -> void:
 	_bots.erase(b)
 
 
-func _bot_pick_target(b: Dictionary) -> void:
+func _turn_yaw(cur: float, want: float, rate: float, delta: float) -> float:
+	return cur + clampf(wrapf(want - cur, -PI, PI), -rate * delta, rate * delta)
+
+
+func _bot_try_move(node: Node3D, dir: Vector3, speed: float, delta: float, margin: float = 0.58) -> bool:
+	# Avanza en dir; si hay cobertura en medio prueba a rodearla.
+	var base: float = atan2(dir.x, dir.z)
+	for off in [0.0, 0.55, -0.55, 1.05, -1.05, 1.55, -1.55]:
+		var a: float = base + off
+		var nx: float = node.position.x + sin(a) * speed * delta
+		var nz: float = node.position.z + cos(a) * speed * delta
+		if _point_blocked(nx, nz, margin, true):
+			continue
+		if Vector2(nx - player_pos.x, nz - player_pos.z).length() < 1.35:
+			continue
+		node.position.x = nx
+		node.position.z = nz
+		return true
+	return false
+
+
+func _bot_pick_patrol(b: Dictionary) -> void:
+	# Ronda de patrulla alrededor del bot (no persigue al jugador: aun no lo ha visto).
 	var node: Node3D = b.node
-	for tries in 12:
+	for tries in 16:
 		var ang: float = rng.randf_range(0.0, TAU)
-		var dist: float = rng.randf_range(1.3, 3.0)
+		var dist: float = rng.randf_range(2.4, 6.8)
 		var nx: float = node.position.x + cos(ang) * dist
 		var nz: float = node.position.z + sin(ang) * dist
-		if _point_blocked(nx, nz, 0.62, true):
+		if _point_blocked(nx, nz, 0.7, true):
 			continue
-		if Vector2(nx - player_pos.x, nz - player_pos.z).length() < 4.2:
+		if Vector2(nx - player_pos.x, nz - player_pos.z).length() < 3.2:
+			continue
+		if absf(nx - node.position.x) + absf(nz - node.position.z) < 1.4:
 			continue
 		b.tx = nx
 		b.tz = nz
-		b.roam_t = rng.randf_range(1.3, 2.6)
+		b.roam_t = 0.0
 		return
 	b.tx = node.position.x
 	b.tz = node.position.z
-	b.roam_t = 0.6
+	b.roam_t = 1.2
+
+
+func _bot_sees_player(b: Dictionary) -> bool:
+	# Vision real: cono de ~62 grados, alcance limitado y linea de vision libre.
+	# Si el jugador esta agachado junto a una cobertura, esta lo tapa.
+	var node: Node3D = b.node
+	var dx: float = player_pos.x - node.position.x
+	var dz: float = player_pos.z - node.position.z
+	var dist: float = sqrt(dx * dx + dz * dz)
+	if dist > BOT_VIEW_RANGE:
+		return false
+	if dist < 0.05:
+		return true
+	var yaw: float = float(b.yaw)
+	var dot: float = (dx * sin(yaw) + dz * cos(yaw)) / dist
+	if dot < cos(BOT_VIEW_HALF):
+		return false
+	var eye_bot := Vector3(node.position.x, node.position.y + 1.55 * BOT_SCALE, node.position.z)
+	var eye_pl: Vector3 = player_pos + Vector3(0.0, player_eye_height, 0.0)
+	var boost: float = BOT_COVER_BOOST if player_crouch > 0.55 else 0.0
+	return _has_los(eye_bot, eye_pl, boost)
+
+
+func _bot_anim_walk(b: Dictionary, target: Node3D, moving: bool, delta: float, speed_k: float = 7.0) -> void:
+	if moving:
+		b.walk = float(b.walk) + delta * speed_k
+		target.position.y = absf(sin(float(b.walk))) * 0.045
+		target.rotation_degrees.z = sin(float(b.walk)) * 2.0
+	else:
+		target.position.y = move_toward(target.position.y, 0.0, delta * 0.35)
+		target.rotation_degrees.z = move_toward(target.rotation_degrees.z, 0.0, delta * 12.0)
+
+
+func _bot_update_patrol(b: Dictionary, delta: float, can_see: bool) -> void:
+	if can_see:
+		# Te ha visto: se alerta y va a por ti.
+		b.state = ST_ALERT
+		b.last_seen = player_pos
+		b.lost_t = 0.0
+		b.fire_t = bot_first_shot * 0.85
+		b.bang.visible = false
+		return
+	var node: Node3D = b.node
+	var target: Node3D = b.target
+	var yaw: float = float(b.yaw)
+	var moving := false
+	if float(b.roam_t) > 0.0:
+		b.roam_t = float(b.roam_t) - delta
+		# Otear a los lados mientras descansa
+		b.yaw = yaw + sin(_t * 1.1 + float(b.phase)) * 0.7 * delta
+		if float(b.roam_t) <= 0.0:
+			_bot_pick_patrol(b)
+	else:
+		var dx: float = float(b.tx) - node.position.x
+		var dz: float = float(b.tz) - node.position.z
+		var dist: float = sqrt(dx * dx + dz * dz)
+		if dist < 0.22:
+			b.roam_t = rng.randf_range(1.1, 2.8)
+		else:
+			var dir := Vector3(dx / dist, 0.0, dz / dist)
+			if _bot_try_move(node, dir, BOT_PATROL_SPEED, delta):
+				b.yaw = _turn_yaw(yaw, atan2(dir.x, dir.z), 3.0, delta)
+				moving = true
+			else:
+				_bot_pick_patrol(b)
+	_bot_anim_walk(b, target, moving, delta, 7.0)
+
+
+func _bot_update_alert(b: Dictionary, delta: float, can_see: bool) -> void:
+	var node: Node3D = b.node
+	var target: Node3D = b.target
+	var yaw: float = float(b.yaw)
+	var dx_p: float = player_pos.x - node.position.x
+	var dz_p: float = player_pos.z - node.position.z
+	var dist_p: float = sqrt(dx_p * dx_p + dz_p * dz_p)
+	var moving := false
+	if can_see:
+		b.last_seen = player_pos
+		b.lost_t = 0.0
+		b.yaw = _turn_yaw(yaw, atan2(dx_p, dz_p), 4.4, delta)
+		# Perseguir hasta una distancia comoda de tiro; si te acercas mucho, retrocede.
+		if dist_p > 7.5 and dist_p > 0.01:
+			var dir := Vector3(dx_p / dist_p, 0.0, dz_p / dist_p)
+			if _bot_try_move(node, dir, BOT_CHASE_SPEED, delta):
+				b.walk = float(b.walk) + delta * 9.0
+				moving = true
+		elif dist_p < 3.4 and dist_p > 0.01:
+			var dir2 := Vector3(-dx_p / dist_p, 0.0, -dz_p / dist_p)
+			if _bot_try_move(node, dir2, BOT_CHASE_SPEED * 0.8, delta):
+				b.walk = float(b.walk) + delta * 9.0
+				moving = true
+	else:
+		b.lost_t = float(b.lost_t) + delta
+		b.bang.visible = false
+		# Te perdio de vista: va a donde te vio por ultima vez y luego busca
+		var ldx: float = float(b.last_seen.x) - node.position.x
+		var ldz: float = float(b.last_seen.z) - node.position.z
+		var ldist: float = sqrt(ldx * ldx + ldz * ldz)
+		if ldist > 0.85 and float(b.lost_t) < 6.0:
+			var dir3 := Vector3(ldx / ldist, 0.0, ldz / ldist)
+			if _bot_try_move(node, dir3, BOT_CHASE_SPEED, delta):
+				b.yaw = _turn_yaw(yaw, atan2(dir3.x, dir3.z), 4.0, delta)
+				b.walk = float(b.walk) + delta * 9.0
+				moving = true
+			else:
+				b.lost_t = 6.0
+		else:
+			b.state = ST_SEARCH
+			b.search_t = 2.4
+			return
+	_bot_anim_walk(b, target, moving, delta, 9.0)
+	if can_see:
+		b.fire_t = float(b.fire_t) - delta
+		var bang: Label3D = b.bang
+		if float(b.fire_t) <= 0.46 and float(b.fire_t) > 0.0:
+			bang.visible = true
+			bang.scale = Vector3.ONE * (1.0 + 0.18 * sin(_t * 26.0))
+		else:
+			bang.visible = false
+		if float(b.fire_t) <= 0.0:
+			b.fire_t = rng.randf_range(1.45, 2.05)
+			_bot_fire(b)
+
+
+func _bot_update_search(b: Dictionary, delta: float, can_see: bool) -> void:
+	var target: Node3D = b.target
+	if can_see:
+		b.state = ST_ALERT
+		b.last_seen = player_pos
+		b.lost_t = 0.0
+		b.fire_t = minf(float(b.fire_t), 0.95)
+		return
+	b.bang.visible = false
+	b.yaw = float(b.yaw) + delta * 1.5
+	b.search_t = float(b.search_t) - delta
+	_bot_anim_walk(b, target, false, delta)
+	if float(b.search_t) <= 0.0:
+		b.state = ST_PATROL
+		_bot_pick_patrol(b)
 
 
 func _update_bots(delta: float) -> void:
-	var eye: Vector3 = player_pos + Vector3(0.0, EYE_HEIGHT, 0.0)
 	if bots_enabled:
 		_spawn_cd -= delta
 		if _spawn_cd <= 0.0:
@@ -906,91 +1246,29 @@ func _update_bots(delta: float) -> void:
 			continue
 		var target: Node3D = b.target
 		var st: int = int(b.state)
-		# Mirar siempre al jugador (recortable que gira sobre su base)
-		var ddx: float = player_pos.x - node.position.x
-		var ddz: float = player_pos.z - node.position.z
-		node.rotation.y = atan2(ddx, ddz)
 		if st == ST_RISING:
 			b.t = float(b.t) + delta
 			var k: float = clampf(float(b.t) / 0.34, 0.0, 1.0)
 			var e: float = 1.0 - pow(1.0 - k, 3.0) + 0.08 * sin(k * PI)
 			node.position.y = lerpf(BOT_HIDE_Y, 0.0, e)
+			node.rotation.y = float(b.yaw)
 			if k >= 1.0:
-				b.state = ST_ROAM
-				b.timer = roam_time * rng.randf_range(0.9, 1.15)
-				b.fire_t = bot_first_shot
-				b.roam_t = rng.randf_range(0.6, 1.6)
 				node.position.y = 0.0
-		elif st == ST_ROAM:
-			b.timer = float(b.timer) - delta
-			b.fire_t = float(b.fire_t) - delta
-			var origin := Vector3(node.position.x, 1.35 * BOT_SCALE, node.position.z)
-			var los: bool = _has_los(origin, eye)
-			var bang: Label3D = b.bang
-			if los:
-				b.no_los_t = 0.0
+				b.state = ST_PATROL
+				b.timer = 999.0
+				b.fire_t = 999.0
+				b.sees = false
+				_bot_pick_patrol(b)
+		elif st == ST_PATROL or st == ST_ALERT or st == ST_SEARCH:
+			var can_see: bool = _bot_sees_player(b)
+			b.sees = can_see
+			if st == ST_PATROL:
+				_bot_update_patrol(b, delta, can_see)
+			elif st == ST_ALERT:
+				_bot_update_alert(b, delta, can_see)
 			else:
-				b.no_los_t = float(b.no_los_t) + delta
-				b.fire_t = maxf(float(b.fire_t), 0.55)
-				if float(b.no_los_t) > 0.9:
-					b.no_los_t = 0.0
-					_bot_pick_target(b)
-			# Movimiento deambulante
-			var moving := false
-			if float(b.fire_t) > 0.5 and float(b.no_los_t) <= 0.0:
-				b.roam_t = float(b.roam_t) - delta
-				if float(b.roam_t) <= 0.0:
-					_bot_pick_target(b)
-				var tx: float = float(b.tx)
-				var tz: float = float(b.tz)
-				var mx: float = tx - node.position.x
-				var mz: float = tz - node.position.z
-				var md: float = sqrt(mx * mx + mz * mz)
-				if md > 0.12:
-					var step: float = 1.35 * delta
-					var nx: float = node.position.x + mx / md * minf(step, md)
-					var nz: float = node.position.z + mz / md * minf(step, md)
-					if not _point_blocked(nx, nz, 0.56, true):
-						node.position.x = nx
-						node.position.z = nz
-						moving = true
-					else:
-						b.roam_t = 0.0
-			if moving:
-				b.walk = float(b.walk) + delta * 9.0
-				target.position.y = absf(sin(float(b.walk))) * 0.045
-				target.rotation_degrees.z = sin(float(b.walk)) * 2.2
-			else:
-				target.position.y = move_toward(target.position.y, 0.0, delta * 0.3)
-				target.rotation_degrees.z = move_toward(target.rotation_degrees.z, 0.0, delta * 12.0)
-			# Aviso y disparo
-			if los and float(b.fire_t) <= 0.46 and float(b.fire_t) > 0.0:
-				bang.visible = true
-				bang.scale = Vector3.ONE * (1.0 + 0.18 * sin(_t * 26.0))
-			else:
-				bang.visible = false
-			if los and float(b.fire_t) <= 0.0:
-				b.fire_t = rng.randf_range(1.45, 2.0)
-				_bot_fire(b)
-			if float(b.timer) <= 0.0:
-				bang.visible = false
-				b.state = ST_GONE
-				b.t = 0.0
-				b.timer = 0.34
-		elif st == ST_GONE:
-			if int(b.timer) == 0:
-				# Hundirse en el suelo al retirarse
-				b.t = float(b.t) + delta
-				var k2: float = clampf(float(b.t) / 0.32, 0.0, 1.0)
-				node.position.y = lerpf(0.0, BOT_HIDE_Y, k2 * k2)
-				if k2 >= 1.0:
-					_remove_bot(b)
-					continue
-			else:
-				b.timer = float(b.timer) - delta
-				if float(b.timer) <= 0.0:
-					_remove_bot(b)
-					continue
+				_bot_update_search(b, delta, can_see)
+			node.rotation.y = float(b.yaw)
 		elif st == ST_HIT:
 			b.t = float(b.t) + delta
 			var k3: float = clampf(float(b.t) / 0.5, 0.0, 1.0)
@@ -998,10 +1276,22 @@ func _update_bots(delta: float) -> void:
 			target.rotation_degrees.x = -78.0 * e3
 			target.position.y = 0.05 * e3
 			b.bang.visible = false
+			b.flash.visible = false
+			b.flash_t = -1.0
 			if k3 >= 1.0:
 				b.state = ST_GONE
 				b.timer = 0.42
 				b.t = 0.0
+		elif st == ST_GONE:
+			if float(b.timer) > 0.0:
+				b.timer = float(b.timer) - delta
+			else:
+				b.t = float(b.t) + delta
+				var k2: float = clampf(float(b.t) / 0.32, 0.0, 1.0)
+				node.position.y = lerpf(0.0, BOT_HIDE_Y, k2 * k2)
+				if k2 >= 1.0:
+					_remove_bot(b)
+					continue
 		# Fogonazo
 		var ft: float = float(b.flash_t)
 		if ft >= 0.0:
@@ -1013,6 +1303,7 @@ func _update_bots(delta: float) -> void:
 			fl.rotation.z = ft * 9.0
 			if ft >= 0.12:
 				b.flash_t = -1.0
+				fl.visible = false
 
 
 func _bot_fire(b: Dictionary) -> void:
@@ -1143,8 +1434,8 @@ func _update_ambient(delta: float) -> void:
 	if _vm:
 		_recoil = maxf(0.0, _recoil - delta * 6.5)
 		var k: float = _recoil
-		_vm.position = _vm_rest + _vm_bob + Vector3(0.035 * k, 0.02 * k, 0.11 * k)
-		_vm.rotation_degrees.z = -30.0 + 7.5 * k
+		_vm.position = _vm_rest + _vm_bob + Vector3(0.035 * k, 0.02 * k - 0.055 * _vm_crouch, 0.11 * k + 0.03 * _vm_crouch)
+		_vm.rotation_degrees.z = -30.0 + 7.5 * k - 5.0 * _vm_crouch
 		if _vm_flash.visible:
 			_vm_flash_t += delta
 			_vm_flash.scale = Vector3.ONE * (0.8 + 1.0 * clampf(_vm_flash_t / 0.06, 0.0, 1.0))

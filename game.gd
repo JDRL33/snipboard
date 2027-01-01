@@ -63,6 +63,7 @@ var _medal_tw: Tween
 var _bob_phase := 0.0
 var _bob_amt := 0.0
 var _sprint := false
+var _crouch := 0.0
 var _qa_live := false
 var _qa_auto := false
 var _qa_next_shot := 0.0
@@ -123,6 +124,7 @@ func _ready() -> void:
 	arena = ArenaScript.new()
 	arena.name = "Arena"
 	add_child(arena)
+	arena.process_priority = 1
 	arena.bot_eliminated.connect(_on_bot_eliminated)
 	arena.bot_fired.connect(_on_bot_fired)
 	_build_hud()
@@ -162,6 +164,7 @@ func reset_round() -> void:
 	_bob_phase = 0.0
 	_bob_amt = 0.0
 	_sprint = false
+	_crouch = 0.0
 	_streak = 0
 	_multi_t = 0.0
 	_multi_count = 0
@@ -571,6 +574,20 @@ func _update_move(delta: float) -> void:
 			arena.player_moving = 0.0
 	else:
 		arena.player_moving = 0.0
+	# Agacharse solo al acercarse a un obstaculo y arrimarse al muro al llegar a su borde.
+	if arena != null:
+		var cov: Dictionary = arena.cover_at(arena.player_pos)
+		var want_crouch: float = clampf((float(cov.crouch) - 0.08) / 0.6, 0.0, 1.0)
+		if _sprint and want_crouch < _crouch:
+			want_crouch = _crouch
+		_crouch = move_toward(_crouch, want_crouch, delta * 4.8)
+		arena.player_crouch = _crouch
+		arena.player_eye_height = lerpf(ArenaScript.EYE_HEIGHT, ArenaScript.CROUCH_EYE, _crouch)
+		arena.set_crouch(_crouch)
+		var lean: Vector2 = cov.lean
+		if lean.length() > 0.001 and _crouch > 0.15:
+			var shifted: Vector3 = arena.player_pos + Vector3(lean.x, 0.0, lean.y)
+			arena.player_pos = arena.resolve_position(shifted, ArenaScript.PLAYER_RADIUS)
 	# Balanceo de cabeza y arma al caminar
 	var target_bob: float = amt * (1.0 - 0.8 * _scope_amt)
 	if target_bob > 0.02:
@@ -588,7 +605,8 @@ func _apply_cam() -> void:
 	var sh_p: float = sin(_t * 57.0) * 1.5 * _shake
 	var sh_y: float = sin(_t * 71.0 + 1.3) * 1.5 * _shake
 	var bob_y: float = absf(sin(_bob_phase)) * 0.055 * _bob_amt * sway_scale
-	arena.cam.position = arena.player_pos + Vector3(0.0, ArenaScript.EYE_HEIGHT + bob_y, 0.0)
+	arena.player_yaw = _yaw
+	arena.cam.position = arena.player_pos + Vector3(0.0, arena.player_eye_height + bob_y, 0.0)
 	arena.cam.rotation_degrees = Vector3(_pitch + _kick + sway_pitch + sh_p, _yaw + sway_yaw + sh_y, 0.0)
 	arena.cam.force_update_transform()
 
@@ -807,7 +825,7 @@ func _build_hud() -> void:
 	acol.add_child(_ammo_label)
 
 	# --- Ayuda abajo a la izquierda ---
-	_hint = art.label("IZQUIERDA: MOVER  ·  DERECHA: APUNTAR  ·  TOCA PARA DISPARAR", 15, Color("fff3dc"), "ui", 9, ArtScript.INK, Color(0, 0, 0, 0.25), Vector2(0, 2))
+	_hint = art.label("IZQUIERDA: MOVER  ·  DERECHA: APUNTAR  ·  JUNTO A COBERTURAS TE AGACHAS SOLO", 15, Color("fff3dc"), "ui", 9, ArtScript.INK, Color(0, 0, 0, 0.25), Vector2(0, 2))
 	_hint.add_theme_font_override("font", art.spaced_font("ui", 1))
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -1114,6 +1132,7 @@ func qa_prepare(kind: String) -> void:
 	if kind == "livelose":
 		_qa_live = true
 		_qa_auto = false
+		arena.qa_alert = true
 		arena.qa_freeze = false
 		arena.bots_enabled = true
 		arena.max_active = 1
@@ -1137,6 +1156,11 @@ func qa_prepare(kind: String) -> void:
 		_update_hud()
 		return
 	match kind:
+		"cover":
+			arena.player_pos = Vector3(0.75, 0.0, -2.6)
+			_yaw = 0.0
+			_pitch = -6.0
+			_apply_cam()
 		"down":
 			_pitch = PITCH_MIN
 			_apply_cam()
@@ -1235,7 +1259,7 @@ func _aim_at_bot(b: Dictionary, head: bool) -> void:
 
 
 func _aim_at(target: Vector3) -> void:
-	var eye: Vector3 = arena.player_pos + Vector3(0.0, ArenaScript.EYE_HEIGHT, 0.0)
+	var eye: Vector3 = arena.player_pos + Vector3(0.0, arena.player_eye_height, 0.0)
 	var d: Vector3 = target - eye
 	_yaw = rad_to_deg(atan2(-d.x, -d.z))
 	_pitch = clampf(rad_to_deg(atan2(d.y, sqrt(d.x * d.x + d.z * d.z))), PITCH_MIN, PITCH_MAX)

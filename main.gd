@@ -20,7 +20,7 @@ const SFX := {
 }
 
 const MODES := [
-	{"title": "1 JUGADOR", "body": "FPS de francotiradores contra bots en el campo de tiro de cartón."},
+	{"title": "1 JUGADOR", "body": "FPS de francotiradores contra bots en una plaza grande de cartón."},
 	{"title": "DUELO LAN", "body": "1 contra 1 por red local, sin internet. Próximamente."},
 	{"title": "FFA LAN", "body": "Todos contra todos, hasta 4 francotiradores. Próximamente."},
 ]
@@ -409,7 +409,7 @@ func _build_panel(root: Control) -> void:
 	foot.size = Vector2(462, 20)
 	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel.add_child(foot)
-	var foot_l: Label = art.label("v0.4  ·  SNIPER FPS", 14, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.66))
+	var foot_l: Label = art.label("v0.5  ·  COBERTURAS", 14, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.66))
 	foot_l.add_theme_font_override("font", art.spaced_font("ui", 2))
 	foot_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	foot.add_child(foot_l)
