@@ -1161,6 +1161,27 @@ func qa_prepare(kind: String) -> void:
 			_yaw = 0.0
 			_pitch = -6.0
 			_apply_cam()
+		"lookleft":
+			_yaw = 90.0
+			_pitch = -3.0
+			_apply_cam()
+		"lookright":
+			_yaw = -90.0
+			_pitch = -3.0
+			_apply_cam()
+		"lookback":
+			_yaw = 180.0
+			_pitch = -3.0
+			_apply_cam()
+		"botback":
+			var bb: Dictionary = _qa_spawn(Vector3(1.0, 0.0, -2.6), 1)
+			if not bb.is_empty():
+				bb.yaw = float(bb.yaw) + PI
+				var bnode: Node3D = bb.node
+				bnode.rotation.y = float(bb.yaw)
+			_yaw = 0.0
+			_pitch = -2.0
+			_apply_cam()
 		"down":
 			_pitch = PITCH_MIN
 			_apply_cam()

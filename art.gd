@@ -506,6 +506,33 @@ func _expanded_points(points: PackedVector2Array, grow: float) -> PackedVector2A
 	return out
 
 
+func _ring_mesh(outer: PackedVector2Array, inner: PackedVector2Array) -> ArrayMesh:
+	# Anillo plano entre dos contornos del mismo numero de puntos (borde de recorte).
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n: int = mini(outer.size(), inner.size())
+	st.set_normal(Vector3(0, 0, 1))
+	for i in n:
+		var j: int = (i + 1) % n
+		var a: Vector2 = inner[i]
+		var b: Vector2 = inner[j]
+		var c: Vector2 = outer[j]
+		var d: Vector2 = outer[i]
+		st.set_uv(a * 0.35)
+		st.add_vertex(Vector3(a.x, a.y, 0.0))
+		st.set_uv(b * 0.35)
+		st.add_vertex(Vector3(b.x, b.y, 0.0))
+		st.set_uv(c * 0.35)
+		st.add_vertex(Vector3(c.x, c.y, 0.0))
+		st.set_uv(a * 0.35)
+		st.add_vertex(Vector3(a.x, a.y, 0.0))
+		st.set_uv(c * 0.35)
+		st.add_vertex(Vector3(c.x, c.y, 0.0))
+		st.set_uv(d * 0.35)
+		st.add_vertex(Vector3(d.x, d.y, 0.0))
+	return st.commit()
+
+
 func cutout(points: PackedVector2Array, depth: float, tint: Color, pos: Vector3 = Vector3.ZERO, rot_deg: Vector3 = Vector3.ZERO, parent: Node3D = null, edge: float = 0.04, opts: Dictionary = {}) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = _polygon_mesh(points, depth)
@@ -515,10 +542,12 @@ func cutout(points: PackedVector2Array, depth: float, tint: Color, pos: Vector3 
 	if parent != null:
 		parent.add_child(mi)
 	if edge > 0.0:
+		# Contorno de tinta SOLO como anillo alrededor del recorte: si fuera un
+		# poligono relleno, la parte trasera del recorte se veria negra.
 		var back := MeshInstance3D.new()
-		back.mesh = _polygon_mesh(_expanded_points(points, edge), maxf(depth - 0.02, 0.01))
+		back.mesh = _ring_mesh(_expanded_points(points, edge), points)
 		back.material_override = flat(INK)
-		back.position = Vector3(0, 0, -0.012)
+		back.position = Vector3(0, 0, -depth * 0.5 - 0.004)
 		back.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.add_child(back)
 	return mi

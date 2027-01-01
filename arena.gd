@@ -510,13 +510,23 @@ func _build_environment() -> void:
 	sun.shadow_enabled = false
 	add_child(sun)
 
-	# Suelo de carton verde
-	art.box(Vector3(100, 0.2, 80), art.board(Color("8fa65c"), {"tex": "board", "uv": 9.0, "outline": 0.0}), Vector3(0, -0.1, -9.0), Vector3.ZERO, self, "Ground")
+	# Suelo de carton verde (muy grande: llega hasta el fondo de los cuatro lados)
+	art.box(Vector3(260, 0.2, 260), art.board(Color("8fa65c"), {"tex": "board", "uv": 24.0, "outline": 0.0}), Vector3(0, -0.1, 0.0), Vector3.ZERO, self, "Ground")
 
 
 func _build_sky() -> void:
-	var sky: MeshInstance3D = art.quad(Vector2(180, 66), art.textured_unshaded(art.tex("sky")), Vector3(0, 12.0, -45.0), Vector3.ZERO, self, "Sky")
-	sky.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Cielo de carton en los cuatro lados (antes solo habia fondo al norte:
+	# mirando a los lados o atras se veia el vacio).
+	var sky_mat: StandardMaterial3D = art.textured_unshaded(art.tex("sky"))
+	var walls := [
+		[Vector2(200, 72), Vector3(0.0, 14.0, -48.0), Vector3.ZERO],
+		[Vector2(200, 72), Vector3(0.0, 14.0, 48.0), Vector3(0.0, 180.0, 0.0)],
+		[Vector2(200, 72), Vector3(-48.0, 14.0, 0.0), Vector3(0.0, 90.0, 0.0)],
+		[Vector2(200, 72), Vector3(48.0, 14.0, 0.0), Vector3(0.0, -90.0, 0.0)],
+	]
+	for w in walls:
+		var sky: MeshInstance3D = art.quad(w[0], sky_mat, w[1], w[2], self, "Sky")
+		sky.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Sol por capas
 	var sx := 16.5
 	var sy := 11.0
@@ -561,6 +571,21 @@ func _build_hill(z: float, tint: Color, base_y: float, peaks: Array, width: floa
 	art.cutout(pts, depth, tint, Vector3(0, 0, z), Vector3.ZERO, self, edge, {"tex": "board", "uv": 0.85})
 
 
+func _ridge_poly(base_y: float, peaks: Array, width: float, samples: int = 120) -> PackedVector2Array:
+	var half_w: float = width * 0.5
+	var pts := PackedVector2Array()
+	for i in samples + 1:
+		var x: float = lerpf(-half_w, half_w, float(i) / float(samples))
+		pts.append(Vector2(x, _ridge_y(base_y, peaks, x)))
+	pts.append(Vector2(half_w, -2.0))
+	pts.append(Vector2(-half_w, -2.0))
+	return pts
+
+
+func _build_surround_ridge(pos: Vector3, rot_y: float, tint: Color, base_y: float, peaks: Array, width: float, depth: float, edge: float) -> void:
+	art.cutout(_ridge_poly(base_y, peaks, width), depth, tint, pos, Vector3(0, rot_y, 0), self, edge, {"tex": "board", "uv": 0.85})
+
+
 func _build_backdrop() -> void:
 	# Colinas lejanas
 	var far_peaks := [[-42.0, 10.0, 17.0], [-19.5, 7.6, 13.0], [1.5, 5.6, 11.0], [22.0, 8.6, 14.0], [44.0, 10.4, 17.0]]
@@ -568,6 +593,15 @@ func _build_backdrop() -> void:
 	# Colinas medias
 	var mid_peaks := [[-34.0, 8.6, 13.5], [-15.0, 6.5, 10.0], [4.0, 4.9, 9.0], [20.0, 6.8, 10.0], [38.0, 9.0, 13.0]]
 	_build_hill(-30.0, OLIVE_MID, 0.2, mid_peaks, 130.0, 0.26, 0.10)
+	# Colinas alrededor de los otros tres lados (este, oeste y sur)
+	var side_far := [[-30.0, 9.0, 15.0], [-6.0, 6.0, 12.0], [16.0, 8.0, 14.0], [34.0, 10.0, 16.0]]
+	_build_surround_ridge(Vector3(-41.0, 0.0, 0.0), 90.0, OLIVE_FAR, 0.6, side_far, 150.0, 0.25, 0.10)
+	_build_surround_ridge(Vector3(41.0, 0.0, 0.0), -90.0, OLIVE_FAR, 0.6, side_far, 150.0, 0.25, 0.10)
+	_build_surround_ridge(Vector3(0.0, 0.0, 41.0), 180.0, OLIVE_FAR, 0.6, side_far, 150.0, 0.25, 0.10)
+	var side_mid := [[-26.0, 7.2, 11.5], [-4.0, 4.8, 9.0], [14.0, 6.2, 10.0], [32.0, 8.2, 13.0]]
+	_build_surround_ridge(Vector3(-35.0, 0.0, 0.0), 90.0, OLIVE_MID, 0.2, side_mid, 130.0, 0.26, 0.10)
+	_build_surround_ridge(Vector3(35.0, 0.0, 0.0), -90.0, OLIVE_MID, 0.2, side_mid, 130.0, 0.26, 0.10)
+	_build_surround_ridge(Vector3(0.0, 0.0, 35.0), 180.0, OLIVE_MID, 0.2, side_mid, 130.0, 0.26, 0.10)
 
 	# Pinos detras de las casas
 	var pines_back := [
@@ -613,12 +647,21 @@ func _build_backdrop() -> void:
 	# Cerca de estacas tras los muros
 	_picket_fence(-29.0, 29.0, -18.4, 2.05)
 
-	# Pinos en los laterales, fuera de la plaza
+	# Pinos en los laterales y detras de la plaza (fuera del recinto jugable)
 	for p in [[-20.6, -13.0, 4.8, "5f7d43"], [-20.4, -3.0, 3.8, "6b8b4b"], [-20.8, 7.0, 4.4, "5f7d43"],
-			[20.6, -13.4, 5.0, "5f7d43"], [20.4, -2.6, 3.6, "6b8b4b"], [20.8, 6.6, 4.2, "6b8b4b"], [20.5, 15.5, 4.6, "5f7d43"], [-20.5, 15.5, 4.6, "5f7d43"]]:
+			[20.6, -13.4, 5.0, "5f7d43"], [20.4, -2.6, 3.6, "6b8b4b"], [20.8, 6.6, 4.2, "6b8b4b"], [20.5, 15.5, 4.6, "5f7d43"], [-20.5, 15.5, 4.6, "5f7d43"],
+			[-24.6, -8.0, 6.2, "6e8a55"], [-25.2, 2.6, 5.4, "7d9660"], [-24.8, 11.6, 6.0, "6e8a55"],
+			[24.8, -8.6, 6.0, "6e8a55"], [25.4, 2.2, 5.2, "7d9660"], [25.0, 11.2, 6.4, "6e8a55"],
+			[-16.0, 20.6, 5.8, "6e8a55"], [-8.4, 21.8, 6.4, "7d9660"], [-1.0, 20.2, 5.4, "6e8a55"],
+			[6.8, 21.6, 6.2, "7d9660"], [14.6, 20.8, 5.8, "6e8a55"], [23.0, 18.6, 5.0, "7d9660"], [-23.0, 18.6, 5.2, "6e8a55"]]:
 		var pine2: Node3D = art.make_pine(float(p[2]), Color(str(p[3])))
 		pine2.position = Vector3(float(p[0]), 0.0, float(p[1]))
 		add_child(pine2)
+
+	# Cercas de estacas en los lados y detras (cierran el diorama en los cuatro lados)
+	_build_fence_span(Vector3(-18.2, 0.0, -0.4), 33.0, 90.0)
+	_build_fence_span(Vector3(18.2, 0.0, -0.4), 33.0, -90.0)
+	_build_fence_span(Vector3(0.0, 0.0, 16.6), 36.6, 0.0)
 
 
 func _house(x: float, w: float, h: float, wall: Color, roof: Color, roof_h: float, style: int, idx: int) -> void:
@@ -694,6 +737,26 @@ func _picket_fence(x0: float, x1: float, z: float, h: float) -> void:
 	# Largueros
 	art.cutout(art.rect_points(x0 - 0.08, 0.42, x1 + 0.08, 0.58), 0.2, art.KRAFT_DARK, Vector3(0, 0, z + 0.035), Vector3.ZERO, self, 0.04)
 	art.cutout(art.rect_points(x0 - 0.08, 0.95, x1 + 0.08, 1.09), 0.2, art.KRAFT_DARK, Vector3(0, 0, z + 0.035), Vector3.ZERO, self, 0.04)
+
+
+func _build_fence_span(center: Vector3, length: float, rot_y: float, h: float = 2.05) -> void:
+	# Cerca de estacas centrada en center y orientada con rot_y (lados y trasera).
+	var x0 := -length * 0.5
+	var x1 := length * 0.5
+	var pts := PackedVector2Array()
+	pts.append(Vector2(x0, 0.0))
+	pts.append(Vector2(x0, h - 0.18))
+	var count: int = maxi(14, int((x1 - x0) / 0.62))
+	for i in count:
+		var a: float = lerpf(x0, x1, float(i) / float(count))
+		var b: float = lerpf(x0, x1, float(i + 0.78) / float(count))
+		pts.append(Vector2(a, h - 0.18))
+		pts.append(Vector2((a + b) * 0.5, h))
+		pts.append(Vector2(b, h - 0.18))
+	pts.append(Vector2(x1, 0.0))
+	art.cutout(pts, 0.16, art.KRAFT_LIGHT, center, Vector3(0.0, rot_y, 0.0), self, 0.05, {"tex": "board", "uv": 0.7})
+	art.cutout(art.rect_points(x0 - 0.08, 0.42, x1 + 0.08, 0.58), 0.2, art.KRAFT_DARK, center + Vector3(0, 0, 0), Vector3(0.0, rot_y, 0.0), self, 0.04)
+	art.cutout(art.rect_points(x0 - 0.08, 0.95, x1 + 0.08, 1.09), 0.2, art.KRAFT_DARK, center, Vector3(0.0, rot_y, 0.0), self, 0.04)
 
 
 func _rope_polygon(pts: Array, half_w: float) -> PackedVector2Array:
