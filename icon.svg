@@ -1,17 +1,66 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="96" fill="#7a4f27"/>
-  <circle cx="256" cy="256" r="204" fill="#d9a55e"/>
-  <g fill="none" stroke="#3b2412" stroke-width="12" stroke-linecap="round">
-    <circle cx="256" cy="256" r="150"/>
-    <line x1="56" y1="256" x2="156" y2="256"/>
-    <line x1="356" y1="256" x2="456" y2="256"/>
-    <line x1="256" y1="56" x2="256" y2="156"/>
-    <line x1="256" y1="356" x2="256" y2="456"/>
-    <circle cx="256" cy="256" r="12" fill="#b03a2e" stroke="none"/>
+  <defs>
+    <pattern id="flutes" width="28" height="28" patternUnits="userSpaceOnUse">
+      <rect width="28" height="28" fill="#e0a566"/>
+      <rect x="0" y="0" width="9" height="28" fill="#d79657"/>
+      <rect x="18" y="0" width="3" height="28" fill="#eab377"/>
+    </pattern>
+    <radialGradient id="shade" cx="46%" cy="40%" r="75%">
+      <stop offset="0.55" stop-color="#2a180e" stop-opacity="0"/>
+      <stop offset="1" stop-color="#2a180e" stop-opacity="0.32"/>
+    </radialGradient>
+    <clipPath id="inner">
+      <rect x="30" y="30" width="452" height="452" rx="82"/>
+    </clipPath>
+  </defs>
+
+  <!-- Marco de carton -->
+  <rect x="14" y="14" width="484" height="484" rx="98" fill="#2a180e"/>
+  <rect x="26" y="26" width="460" height="460" rx="86" fill="#2a180e"/>
+  <g clip-path="url(#inner)">
+    <rect x="30" y="30" width="452" height="452" fill="url(#flutes)"/>
+    <rect x="30" y="30" width="452" height="452" fill="url(#shade)"/>
+    <!-- Fibra del carton -->
+    <g stroke="#c4854b" stroke-width="3" opacity="0.5" stroke-linecap="round">
+      <line x1="70" y1="120" x2="170" y2="120"/>
+      <line x1="340" y1="408" x2="446" y2="408"/>
+      <line x1="84" y1="398" x2="140" y2="398"/>
+      <line x1="370" y1="112" x2="430" y2="112"/>
+    </g>
   </g>
-  <g transform="translate(256 268)">
-    <rect x="-78" y="-58" width="156" height="124" rx="10" fill="#c98f4a" stroke="#3b2412" stroke-width="12"/>
-    <rect x="-78" y="-22" width="156" height="30" fill="#e6cfa3" stroke="#3b2412" stroke-width="8"/>
-    <line x1="-30" y1="-58" x2="-30" y2="-30" stroke="#3b2412" stroke-width="8"/>
+
+  <!-- Cinta adhesiva en la esquina -->
+  <g transform="rotate(38 402 92)">
+    <rect x="344" y="72" width="126" height="38" fill="#fff3dc" opacity="0.92"/>
+    <rect x="344" y="72" width="126" height="5" fill="#e9d7b8"/>
+    <rect x="344" y="105" width="126" height="5" fill="#e9d7b8"/>
+  </g>
+
+  <!-- Sombra de la diana -->
+  <circle cx="263" cy="264" r="158" fill="#2a180e" opacity="0.32"/>
+
+  <!-- Diana de carton con "mala impresion" -->
+  <circle cx="276" cy="243" r="150" fill="#d54a2c"/>
+  <circle cx="256" cy="256" r="158" fill="#2a180e"/>
+  <circle cx="256" cy="256" r="152" fill="#d54a2c"/>
+  <circle cx="256" cy="256" r="118" fill="#fff0d4"/>
+  <circle cx="256" cy="256" r="86" fill="#d54a2c"/>
+  <circle cx="256" cy="256" r="54" fill="#fff0d4"/>
+  <circle cx="256" cy="256" r="24" fill="#d54a2c"/>
+
+  <!-- Mira: marcas gruesas -->
+  <g fill="#2a180e">
+    <rect x="246" y="72" width="20" height="56" rx="7"/>
+    <rect x="246" y="384" width="20" height="56" rx="7"/>
+    <rect x="72" y="246" width="56" height="20" rx="7"/>
+    <rect x="384" y="246" width="56" height="20" rx="7"/>
+    <circle cx="256" cy="256" r="9"/>
+  </g>
+
+  <!-- Etiqueta de carton -->
+  <g transform="rotate(-7 150 420)">
+    <rect x="66" y="384" width="190" height="62" rx="14" fill="#2a180e"/>
+    <rect x="72" y="388" width="178" height="52" rx="11" fill="#f4b53f"/>
+    <text x="161" y="426" text-anchor="middle" font-family="Arial Black, Arial, sans-serif" font-weight="900" font-size="33" fill="#2a180e" letter-spacing="1">SNIP</text>
   </g>
 </svg>
