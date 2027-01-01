@@ -676,7 +676,7 @@ func step(delta: float) -> void:
 		# Retroceso con muelle
 		var k: float = exp(-u * 12.0) * cos(u * 36.0)
 		_rifle.position = _rifle_rest + Vector3(0.11 * k, 0.012 * k, 0.0)
-		_rifle.rotation.z = deg_to_rad(164.0 + 5.0 * k)
+		_rifle.rotation.z = deg_to_rad(164.0 - 5.0 * k)
 		_sniper.rotation.z = deg_to_rad(-1.8 * k)
 		_sniper.position.x = _sniper_rest.x + 0.045 * k
 		# Fogonazo

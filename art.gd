@@ -857,6 +857,14 @@ func make_tin_can(accent: Color, height: float = 0.34, radius: float = 0.15) -> 
 	return root
 
 
+func make_can_decor(parent: Node3D, pos: Vector3, accent: Color, scale_k: float = 1.0) -> Node3D:
+	# Lata de conserva decorativa apoyada en pos (base en pos.y)
+	var can := make_tin_can(accent, 0.3 * scale_k, 0.13 * scale_k)
+	can.position = pos + Vector3(0.0, 0.15 * scale_k, 0.0)
+	parent.add_child(can)
+	return can
+
+
 func make_windmill(height: float = 2.5) -> Node3D:
 	var root := Node3D.new()
 	root.name = "Windmill"
@@ -951,7 +959,10 @@ func make_sniper() -> Node3D:
 	# Oreja interna
 	_cut(root, circle_points(0.032, Vector2(0.25, 1.945), 10), 0.03, Color("e09a70"), 0.085, 0.0)
 
-	# Rifle (hijo de un pivote en el hombro). Apunta hacia -X con +16 grados de elevacion.
+	# Rifle (hijo de un pivote en el hombro). Apunta hacia -X con +16 grados de
+	# elevacion. La rotacion de 164 grados deja el eje local +Y mirando hacia
+	# abajo, asi que en el espacio local del rifle la mira va en -Y y las manos
+	# en +Y (debajo del canon).
 	var rifle := Node3D.new()
 	rifle.name = "Rifle"
 	rifle.position = Vector3(0.02, 1.42, 0.18)
@@ -960,25 +971,26 @@ func make_sniper() -> Node3D:
 	var wood := Color("8a5a33")
 	var metal := Color("3d2c22")
 	# Culata
-	cutout(PackedVector2Array([Vector2(-0.46, -0.10), Vector2(0.05, -0.085), Vector2(0.05, 0.085), Vector2(-0.46, 0.13), Vector2(-0.52, 0.04), Vector2(-0.52, -0.06)]), 0.12, wood, Vector3.ZERO, Vector3.ZERO, rifle, 0.035)
-	cutout(rounded_rect_points(-0.56, -0.10, -0.47, 0.12, 0.03, 3), 0.14, INK, Vector3(0, 0, 0.01), Vector3.ZERO, rifle, 0.02)
+	cutout(PackedVector2Array([Vector2(-0.46, 0.10), Vector2(0.05, 0.085), Vector2(0.05, -0.085), Vector2(-0.46, -0.13), Vector2(-0.52, -0.06), Vector2(-0.52, 0.04)]), 0.12, wood, Vector3.ZERO, Vector3.ZERO, rifle, 0.035)
+	cutout(rounded_rect_points(-0.56, -0.12, -0.47, 0.10, 0.03, 3), 0.14, INK, Vector3(0, 0, 0.01), Vector3.ZERO, rifle, 0.02)
 	# Cajon de mecanismos y guardamanos
 	cutout(rounded_rect_points(0.0, -0.08, 0.52, 0.08, 0.03, 3), 0.14, metal, Vector3(0, 0, 0.03), Vector3.ZERO, rifle, 0.03)
 	cutout(rounded_rect_points(0.46, -0.085, 1.02, 0.075, 0.04, 3), 0.13, wood, Vector3(0, 0, 0.02), Vector3.ZERO, rifle, 0.032)
-	# Cañon
+	# Canon
 	cutout(rect_points(0.98, -0.042, 1.50, 0.042), 0.11, metal, Vector3(0, 0, 0.03), Vector3.ZERO, rifle, 0.03)
 	cutout(rounded_rect_points(1.44, -0.065, 1.58, 0.065, 0.025, 3), 0.13, INK, Vector3(0, 0, 0.04), Vector3.ZERO, rifle, 0.025)
-	# Mira de tubo
-	cutout(rounded_rect_points(0.16, 0.085, 0.60, 0.225, 0.06, 4), 0.13, KRAFT_DARK, Vector3(0, 0, 0.05), Vector3.ZERO, rifle, 0.032)
-	cutout(rounded_rect_points(0.22, 0.11, 0.52, 0.20, 0.04, 3), 0.03, KRAFT_LIGHT, Vector3(0, 0, 0.115), Vector3.ZERO, rifle, 0.02, {"tex": "paper"})
-	cutout(circle_points(0.055, Vector2(0.585, 0.155), 14), 0.03, MUSTARD, Vector3(0, 0, 0.12), Vector3.ZERO, rifle, 0.025, {"tex": "paper"})
-	cutout(rect_points(0.24, 0.07, 0.31, 0.10), 0.10, INK, Vector3(0, 0, 0.04), Vector3.ZERO, rifle, 0.0)
-	cutout(rect_points(0.46, 0.07, 0.53, 0.10), 0.10, INK, Vector3(0, 0, 0.04), Vector3.ZERO, rifle, 0.0)
-	# Manos y mangas (hijas del rifle para que acompanen el retroceso)
-	cutout(circle_points(0.10, Vector2(0.80, -0.11), 16), 0.14, SKIN, Vector3(0, 0, 0.10), Vector3.ZERO, rifle, 0.03)
-	cutout(PackedVector2Array([Vector2(0.84, -0.24), Vector2(0.68, -0.22), Vector2(0.20, 0.30), Vector2(0.40, 0.40)]), 0.13, jacket, Vector3(0, 0, 0.01), Vector3.ZERO, rifle, 0.04)
-	cutout(circle_points(0.095, Vector2(0.10, -0.12), 16), 0.14, SKIN, Vector3(0, 0, 0.105), Vector3.ZERO, rifle, 0.03)
-	cutout(PackedVector2Array([Vector2(0.14, -0.26), Vector2(-0.02, -0.22), Vector2(-0.16, 0.10), Vector2(0.04, 0.22)]), 0.13, jacket_dark, Vector3(0, 0, 0.02), Vector3.ZERO, rifle, 0.04)
+	# Mira de tubo, montada encima del canon
+	cutout(rounded_rect_points(0.16, -0.225, 0.60, -0.085, 0.06, 4), 0.13, KRAFT_DARK, Vector3(0, 0, 0.05), Vector3.ZERO, rifle, 0.032)
+	cutout(rounded_rect_points(0.22, -0.20, 0.52, -0.11, 0.04, 3), 0.03, KRAFT_LIGHT, Vector3(0, 0, 0.115), Vector3.ZERO, rifle, 0.02, {"tex": "paper"})
+	cutout(circle_points(0.055, Vector2(0.585, -0.155), 14), 0.03, MUSTARD, Vector3(0, 0, 0.12), Vector3.ZERO, rifle, 0.025, {"tex": "paper"})
+	cutout(rect_points(0.24, -0.10, 0.31, -0.07), 0.10, INK, Vector3(0, 0, 0.04), Vector3.ZERO, rifle, 0.0)
+	cutout(rect_points(0.46, -0.10, 0.53, -0.07), 0.10, INK, Vector3(0, 0, 0.04), Vector3.ZERO, rifle, 0.0)
+	# Manos y mangas (hijas del rifle para que acompanen el retroceso).
+	# Sujetan el arma por debajo: manga y mano adelantada, y mano del gatillo.
+	cutout(PackedVector2Array([Vector2(0.86, 0.20), Vector2(0.72, 0.03), Vector2(0.08, 0.04), Vector2(0.04, 0.25)]), 0.13, jacket, Vector3(0, 0, 0.02), Vector3.ZERO, rifle, 0.04)
+	cutout(circle_points(0.14, Vector2(0.80, 0.11), 16), 0.14, SKIN, Vector3(0, 0, 0.10), Vector3.ZERO, rifle, 0.03)
+	cutout(PackedVector2Array([Vector2(0.18, 0.05), Vector2(0.15, 0.25), Vector2(-0.14, 0.26), Vector2(-0.10, 0.05)]), 0.13, jacket_dark, Vector3(0, 0, 0.01), Vector3.ZERO, rifle, 0.04)
+	cutout(circle_points(0.095, Vector2(0.10, 0.13), 16), 0.14, SKIN, Vector3(0, 0, 0.105), Vector3.ZERO, rifle, 0.03)
 	# Punto de salida de la bala (marca vacia)
 	var muzzle := Node3D.new()
 	muzzle.name = "Muzzle"

@@ -1,0 +1,1053 @@
+extends Node3D
+## Modo 1 jugador: vista en primera persona del puesto de tiro, mira,
+## disparo, vidas, puntos y panel de fin de ronda.
+
+signal exit_requested
+
+const ArtScript = preload("res://art.gd")
+const ArenaScript = preload("res://arena.gd")
+const ScopeShader = preload("res://shaders/scope.gdshader")
+
+const TARGET_KILLS := 6
+const MAX_HP := 3
+const ROUND_TIME := 90.0
+const MAG_SIZE := 5
+const RELOAD_TIME := 1.05
+const YAW_LIMIT := 38.0
+const PITCH_MIN := -15.0
+const PITCH_MAX := 9.0
+const BASE_PITCH := -4.0
+
+var art: Node
+var arena: Node3D
+var sfx_play := Callable()
+
+# Estado de la partida
+var _yaw := 0.0
+var _pitch := BASE_PITCH
+var _scoped := false
+var _scope_amt := 0.0
+var _hp := MAX_HP
+var _kills := 0
+var _score := 0
+var _shots := 0
+var _hits := 0
+var _time_left := ROUND_TIME
+var _ammo := MAG_SIZE
+var _reloading := 0.0
+var _reload_wait := 0.0
+var _cooldown := 0.0
+var _round_active := false
+var _ended := false
+var _qa_mode := false
+var _end_pending := false
+var _end_delay := 0.0
+var _end_win := false
+var _end_reason := ""
+var _kick := 0.0
+var _shake := 0.0
+var _cross_spread := 0.0
+var _hitmarker_t := -1.0
+var _hitmarker_head := false
+var _t := 0.0
+var _hint_shown := false
+var _qa_live := false
+var _qa_auto := false
+var _qa_next_shot := 0.0
+var _qa_restarts := 0
+var _qa_end_wait := -1.0
+
+# Entrada
+var _drag_id := -1
+var _dragging := false
+var _drag_moved := 0.0
+var _drag_t := 0.0
+var _touch_mode := false
+
+# HUD
+var _root: Control
+var _scope_rect: ColorRect
+var _scope_mat: ShaderMaterial
+var _reticle: ScopeReticle
+var _damage_rect: ColorRect
+var _crosshair: CrosshairDraw
+var _hitmarker: HitMarkerDraw
+var _kills_label: Label
+var _time_label: Label
+var _score_label: Label
+var _ammo_label: Label
+var _ammo_chip: PanelContainer
+var _hearts: Array = []
+var _fire_btn: Button
+var _scope_btn: Button
+var _banner: Label
+var _hint: Label
+var _end_root: Control
+var _end_card: PanelContainer
+var _end_title: Label
+var _end_sub: Label
+var _end_bajas: Label
+var _end_puntos: Label
+var _end_precision: Label
+var _end_again: Button
+var _end_menu: Button
+var _progress_card: PanelContainer
+var _hearts_card: PanelContainer
+var _exit_btn: Button
+
+
+func _ready() -> void:
+	art = ArtScript.new()
+	arena = ArenaScript.new()
+	arena.name = "Arena"
+	add_child(arena)
+	arena.bot_eliminated.connect(_on_bot_eliminated)
+	arena.bot_fired.connect(_on_bot_fired)
+	_build_hud()
+	reset_round()
+
+
+# ================================================================== Ciclo de ronda
+func reset_round() -> void:
+	_yaw = 0.0
+	_pitch = BASE_PITCH
+	_scoped = false
+	_scope_amt = 0.0
+	_hp = MAX_HP
+	_kills = 0
+	_score = 0
+	_shots = 0
+	_hits = 0
+	_time_left = ROUND_TIME
+	_ammo = MAG_SIZE
+	_reloading = 0.0
+	_reload_wait = 0.0
+	_cooldown = 0.0
+	_ended = false
+	_round_active = true
+	_end_pending = false
+	_kick = 0.0
+	_shake = 0.0
+	_cross_spread = 0.0
+	_hitmarker_t = -1.0
+	_dragging = false
+	_drag_id = -1
+	_drag_moved = 0.0
+	arena.reset_round()
+	if _scope_rect:
+		_scope_rect.visible = false
+		_scope_rect.modulate.a = 0.0
+	if _end_root:
+		_end_root.visible = false
+	_restyle_round(_scope_btn, ArtScript.TEAL, 92)
+	if _fire_btn:
+		_fire_btn.disabled = false
+	_update_hud()
+	_apply_cam()
+	if not _qa_mode:
+		_play_sfx("start", -6.0)
+		_show_banner("¡A POR ELLOS!", ArtScript.MUSTARD)
+		if not _hint_shown and _hint:
+			_hint_shown = true
+			var tw := create_tween()
+			tw.tween_interval(7.0)
+			tw.tween_property(_hint, "modulate:a", 0.0, 1.4)
+
+
+func _finish(win: bool, reason: String = "", immediate: bool = false) -> void:
+	if _ended:
+		return
+	_ended = true
+	_round_active = false
+	_end_win = win
+	_end_reason = reason
+	_scoped = false
+	_dragging = false
+	_drag_id = -1
+	arena.bots_enabled = false
+	if _fire_btn:
+		_fire_btn.disabled = true
+	if immediate:
+		_show_end()
+	else:
+		_end_pending = true
+		_end_delay = 0.7
+		_play_sfx("end", -2.0)
+
+
+func _show_end() -> void:
+	_end_pending = false
+	_end_again.disabled = false
+	_end_title.text = "¡VICTORIA!" if _end_win else "DERROTA"
+	_end_title.add_theme_color_override("font_color", ArtScript.TEAL_DARK if _end_win else ArtScript.RED)
+	if _end_win:
+		_end_sub.text = "¡Campo despejado! Eres el mejor francotirador de cartón."
+	else:
+		_end_sub.text = _end_reason if _end_reason != "" else "Vuelve a intentarlo."
+	_end_bajas.text = "%d / %d" % [_kills, TARGET_KILLS]
+	_end_puntos.text = "%04d" % _score
+	var acc: int = int(round(100.0 * float(_hits) / float(max(_shots, 1))))
+	_end_precision.text = "%d%%" % acc
+	_end_root.visible = true
+	_end_root.modulate.a = 0.0
+	_end_card.scale = Vector2(0.86, 0.86)
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(_end_root, "modulate:a", 1.0, 0.16)
+	tw.tween_property(_end_card, "scale", Vector2.ONE, 0.26).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	if not _qa_mode:
+		_play_sfx("start" if _end_win else "end", -3.0)
+	if _qa_live:
+		print("QA live: fin win=%s motivo=%s bajas=%d puntos=%d tiros=%d aciertos=%d vida=%d tiempo_restante=%.1f" % [str(_end_win), _end_reason, _kills, _score, _shots, _hits, _hp, _time_left])
+		_qa_end_wait = 0.8
+
+
+func _play_sfx(sfx_name: String, db: float = 0.0) -> void:
+	if sfx_play.is_valid():
+		sfx_play.call(sfx_name, db)
+
+
+func _show_banner(text: String, color: Color) -> void:
+	if _banner == null:
+		return
+	_banner.text = text
+	_banner.add_theme_color_override("font_color", color)
+	_banner.modulate.a = 0.0
+	_banner.scale = Vector2(0.8, 0.8)
+	var tw := create_tween()
+	tw.tween_property(_banner, "modulate:a", 1.0, 0.16)
+	tw.parallel().tween_property(_banner, "scale", Vector2.ONE, 0.26).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(0.75)
+	tw.tween_property(_banner, "modulate:a", 0.0, 0.35)
+
+
+# ================================================================== Entrada
+func _unhandled_input(event: InputEvent) -> void:
+	if not _round_active or _ended:
+		return
+	if event is InputEventScreenTouch:
+		_touch_mode = true
+		if event.pressed and _drag_id < 0:
+			_drag_id = event.index
+			_dragging = true
+			_drag_moved = 0.0
+			_drag_t = 0.0
+		elif not event.pressed and event.index == _drag_id:
+			var tap: bool = _drag_moved < 16.0 and _drag_t < 0.34
+			_dragging = false
+			_drag_id = -1
+			if tap:
+				_try_shoot()
+	elif event is InputEventScreenDrag:
+		if event.index == _drag_id:
+			_aim_by(event.relative)
+			_drag_moved += event.relative.length()
+	elif event is InputEventMouseButton:
+		if _touch_mode:
+			return
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed and _drag_id < 0:
+				_drag_id = 0
+				_dragging = true
+				_drag_moved = 0.0
+				_drag_t = 0.0
+			elif not event.pressed and _drag_id == 0:
+				var tap2: bool = _drag_moved < 9.0 and _drag_t < 0.34
+				_dragging = false
+				_drag_id = -1
+				if tap2:
+					_try_shoot()
+		elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+			_toggle_scope()
+	elif event is InputEventMouseMotion:
+		if _touch_mode:
+			return
+		if _dragging and _drag_id == 0:
+			_aim_by(event.relative)
+			_drag_moved += event.relative.length()
+	elif event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_SPACE, KEY_ENTER:
+				_try_shoot()
+			KEY_Z, KEY_SHIFT:
+				_toggle_scope()
+			KEY_R:
+				_start_reload()
+			KEY_ESCAPE:
+				_on_exit_pressed()
+
+
+func _aim_by(rel: Vector2) -> void:
+	var factor: float = lerpf(1.0, 0.28, _scope_amt)
+	_yaw = clampf(_yaw - rel.x * 0.07 * factor, -YAW_LIMIT, YAW_LIMIT)
+	_pitch = clampf(_pitch - rel.y * 0.055 * factor, PITCH_MIN, PITCH_MAX)
+
+
+func _toggle_scope() -> void:
+	if not _round_active or _ended:
+		return
+	_scoped = not _scoped
+	_restyle_round(_scope_btn, ArtScript.RED if _scoped else ArtScript.TEAL, 92)
+	_play_sfx("click", -8.0)
+
+
+func _try_shoot() -> void:
+	if not _round_active or _ended:
+		return
+	if _cooldown > 0.0 or _reloading > 0.0 or _reload_wait > 0.0:
+		return
+	if _ammo <= 0:
+		_play_sfx("empty", -6.0)
+		_start_reload()
+		return
+	_cooldown = 0.36
+	_ammo -= 1
+	_shots += 1
+	_kick = 2.4
+	_shake = maxf(_shake, 0.5)
+	_cross_spread = 14.0
+	_play_sfx("shot", -1.0)
+	var res: Dictionary = arena.player_fire()
+	if bool(res.hit):
+		var pts: int = int(res.points)
+		_hits += 1
+		_kills += 1
+		_score += pts
+		_hitmarker_t = 0.0
+		_hitmarker_head = bool(res.headshot)
+		_play_sfx("headshot" if bool(res.headshot) else "hit", -3.0)
+		_update_hud()
+		# La dificultad sube poco a poco
+		arena.max_active = 2 if _kills < 2 else 3
+		arena.spawn_delay = clampf(0.95 - 0.06 * float(_kills), 0.60, 1.0)
+		arena.up_duration = clampf(3.3 - 0.12 * float(_kills), 2.4, 3.3)
+		arena.bot_hit_chance = clampf(0.28 + 0.02 * float(_kills), 0.28, 0.42)
+		arena.bot_first_shot = clampf(1.55 - 0.06 * float(_kills), 1.15, 1.55)
+		if _kills >= TARGET_KILLS:
+			_finish(true)
+	else:
+		_update_hud()
+	if _ammo <= 0 and not _ended:
+		_reload_wait = 0.26
+
+
+func _start_reload() -> void:
+	if _ended or _reloading > 0.0 or _ammo >= MAG_SIZE:
+		return
+	_reload_wait = 0.0
+	_reloading = RELOAD_TIME
+	_play_sfx("reload", -4.0)
+	_update_hud()
+
+
+func _on_bot_eliminated(points: int, _headshot: bool) -> void:
+	# El nanos de la puntuacion se aplica en _try_shoot; aqui solo el sonido.
+	pass
+
+
+func _on_bot_fired(hit: bool, _origin: Vector3) -> void:
+	if not _round_active or _ended:
+		return
+	_play_sfx("shot", -12.0)
+	if not hit:
+		return
+	_hp -= 1
+	_shake = 1.0
+	_damage_flash()
+	_play_sfx("hit", -4.0)
+	_update_hud()
+	if _hp <= 0:
+		_finish(false, "Te alcanzaron demasiadas veces.")
+
+
+func _damage_flash() -> void:
+	if _damage_rect == null:
+		return
+	_damage_rect.modulate.a = 0.5
+	var tw := create_tween()
+	tw.tween_property(_damage_rect, "modulate:a", 0.0, 0.45)
+
+
+func _on_exit_pressed() -> void:
+	_play_sfx("click", -6.0)
+	emit_signal("exit_requested")
+
+
+# ================================================================== Proceso
+func _process(delta: float) -> void:
+	_t += delta
+	_cooldown = maxf(0.0, _cooldown - delta)
+	_kick = maxf(0.0, _kick - delta * 13.0)
+	_shake = maxf(0.0, _shake - delta * 5.0)
+	_cross_spread = maxf(0.0, _cross_spread - delta * 46.0)
+	_drag_t += delta
+
+	if _round_active and not _ended:
+		_time_left = maxf(0.0, _time_left - delta)
+		if _reload_wait > 0.0:
+			_reload_wait -= delta
+			if _reload_wait <= 0.0:
+				_reload_wait = 0.0
+				_start_reload()
+		if _reloading > 0.0:
+			_reloading -= delta
+			if _reloading <= 0.0:
+				_reloading = 0.0
+				_ammo = MAG_SIZE
+				_update_hud()
+		_update_time_hud()
+		if _time_left <= 0.0:
+			_finish(false, "Se acabó el tiempo.")
+
+	if _end_pending:
+		_end_delay -= delta
+		if _end_delay <= 0.0:
+			_show_end()
+
+	if _qa_live and _qa_auto and _round_active and not _ended:
+		_qa_autopilot(delta)
+	if _qa_live and _qa_end_wait > 0.0:
+		_qa_end_wait -= delta
+		if _qa_end_wait <= 0.0:
+			if _qa_restarts < 1:
+				_qa_restarts += 1
+				print("QA live: reintentando ronda")
+				_on_again_pressed()
+			else:
+				print("QA live: saliendo al menu")
+				_qa_live = false
+				_on_exit_pressed()
+
+	# Mira telescopica
+	var target_scope: float = 1.0 if _scoped and _round_active else 0.0
+	_scope_amt = move_toward(_scope_amt, target_scope, delta * 6.5)
+	arena.set_zoom(_scope_amt)
+	arena.set_viewmodel_visible(_scope_amt < 0.4)
+	if _scope_rect:
+		_scope_rect.visible = _scope_amt > 0.01
+		_scope_rect.modulate.a = clampf(_scope_amt * 1.15, 0.0, 1.0)
+		if _scope_rect.visible:
+			_scope_mat.set_shader_parameter("aspect", _root.size.x / maxf(_root.size.y, 1.0))
+	if _crosshair:
+		_crosshair.visible = _scope_amt < 0.5
+		_crosshair.gap = 8.0 + _cross_spread
+		_crosshair.queue_redraw()
+	# Marcador de impacto
+	if _hitmarker_t >= 0.0:
+		_hitmarker_t += delta
+		var a: float = clampf(1.0 - _hitmarker_t / 0.24, 0.0, 1.0)
+		_hitmarker.modulate.a = a
+		_hitmarker.head = _hitmarker_head
+		_hitmarker.queue_redraw()
+		if _hitmarker_t >= 0.24:
+			_hitmarker_t = -1.0
+			_hitmarker.modulate.a = 0.0
+	_apply_cam()
+
+
+func _apply_cam() -> void:
+	if arena == null or arena.cam == null:
+		return
+	var sway_scale: float = 1.0 - 0.7 * _scope_amt
+	var sway_yaw: float = sin(_t * 0.7) * 0.25 * sway_scale
+	var sway_pitch: float = sin(_t * 0.9 + 1.0) * 0.16 * sway_scale
+	var sh_p: float = sin(_t * 57.0) * 1.5 * _shake
+	var sh_y: float = sin(_t * 71.0 + 1.3) * 1.5 * _shake
+	arena.cam.rotation_degrees = Vector3(_pitch + _kick + sway_pitch + sh_p, _yaw + sway_yaw + sh_y, 0.0)
+	arena.cam.force_update_transform()
+
+
+# ================================================================== HUD
+func _chip_style(bg: Color, radius: int = 14, pad_x: float = 14.0, pad_y: float = 6.0) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = bg
+	s.border_color = ArtScript.INK
+	s.set_border_width_all(3)
+	s.set_corner_radius_all(radius)
+	s.shadow_color = Color(0.07, 0.04, 0.02, 0.32)
+	s.shadow_size = 4
+	s.shadow_offset = Vector2(0, 3)
+	s.content_margin_left = pad_x
+	s.content_margin_right = pad_x
+	s.content_margin_top = pad_y
+	s.content_margin_bottom = pad_y + 2.0
+	s.anti_aliasing = true
+	return s
+
+
+func _card_style(bg: Color = Color("fff3dc"), bw: int = 4, radius: int = 18, pad_x: float = 16.0, pad_y: float = 10.0) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = bg
+	s.border_color = ArtScript.INK
+	s.set_border_width_all(bw)
+	s.set_corner_radius_all(radius)
+	s.shadow_color = Color(0.07, 0.04, 0.02, 0.36)
+	s.shadow_size = 7
+	s.shadow_offset = Vector2(0, 5)
+	s.content_margin_left = pad_x
+	s.content_margin_right = pad_x
+	s.content_margin_top = pad_y
+	s.content_margin_bottom = pad_y + 2.0
+	s.anti_aliasing = true
+	return s
+
+
+func _place(c: Control, al: float, at: float, ar: float, ab: float, ol: float, ot: float, or_: float, ob: float) -> void:
+	c.anchor_left = al
+	c.anchor_top = at
+	c.anchor_right = ar
+	c.anchor_bottom = ab
+	c.offset_left = ol
+	c.offset_top = ot
+	c.offset_right = or_
+	c.offset_bottom = ob
+
+
+func _chip(text: String, size: int = 15, bg: Color = Color("fff3dc")) -> Label:
+	var l: Label = art.label(text, size, ArtScript.INK, "ui")
+	l.add_theme_font_override("font", art.spaced_font("ui", 1))
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.add_theme_stylebox_override("normal", _chip_style(bg))
+	return l
+
+
+func _build_hud() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 7
+	add_child(layer)
+	_root = Control.new()
+	_root.name = "GameHUD"
+	art.full_rect(_root)
+	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(_root)
+
+	# --- Mira telescopica (fondo) ---
+	_scope_mat = ShaderMaterial.new()
+	_scope_mat.shader = ScopeShader
+	_scope_mat.set_shader_parameter("radius", 0.44)
+	_scope_rect = ColorRect.new()
+	_scope_rect.color = Color(1, 1, 1, 1)
+	_scope_rect.material = _scope_mat
+	_scope_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art.full_rect(_scope_rect)
+	_scope_rect.visible = false
+	_root.add_child(_scope_rect)
+	_reticle = ScopeReticle.new()
+	_reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art.full_rect(_reticle)
+	_scope_rect.add_child(_reticle)
+
+	# --- Flash de dano ---
+	_damage_rect = ColorRect.new()
+	_damage_rect.color = Color(0.82, 0.16, 0.07, 1.0)
+	_damage_rect.modulate = Color(1, 1, 1, 0.0)
+	_damage_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art.full_rect(_damage_rect)
+	_root.add_child(_damage_rect)
+
+	# --- Punto de mira y marcador de impacto ---
+	_crosshair = CrosshairDraw.new()
+	_crosshair.ink = ArtScript.INK
+	_crosshair.cream = Color("fff3dc")
+	_crosshair.red = ArtScript.RED
+	_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art.full_rect(_crosshair)
+	_root.add_child(_crosshair)
+	_hitmarker = HitMarkerDraw.new()
+	_hitmarker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art.full_rect(_hitmarker)
+	_hitmarker.modulate.a = 0.0
+	_root.add_child(_hitmarker)
+
+	# --- Cartel de inicio de ronda ---
+	_banner = art.label("¡A POR ELLOS!", 66, ArtScript.MUSTARD, "display", 18, ArtScript.INK, Color(0.05, 0.03, 0.01, 0.35), Vector2(0, 5))
+	_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_banner.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(_banner, 0.0, 0.32, 1.0, 0.32, -320.0, -56.0, 320.0, 56.0)
+	_banner.pivot_offset = Vector2(320, 56)
+	_banner.modulate.a = 0.0
+	_root.add_child(_banner)
+
+	# --- SALIR ---
+	_exit_btn = Button.new()
+	_exit_btn.text = "‹  SALIR"
+	_exit_btn.focus_mode = Control.FOCUS_NONE
+	_exit_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_exit_btn.add_theme_font_override("font", art.spaced_font("ui", 1))
+	_exit_btn.add_theme_font_size_override("font_size", 16)
+	for slot in ["normal", "hover", "pressed"]:
+		var sb: StyleBoxFlat = _chip_style(Color("fff3dc"), 14, 16.0, 9.0)
+		if slot == "hover":
+			sb.bg_color = Color("fffaf0")
+		elif slot == "pressed":
+			sb.bg_color = Color("f0dcb8")
+			sb.shadow_size = 2
+			sb.shadow_offset = Vector2(0, 1)
+		_exit_btn.add_theme_stylebox_override(slot, sb)
+	_exit_btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		_exit_btn.add_theme_color_override(c, ArtScript.INK)
+	_place(_exit_btn, 0.0, 0.0, 0.0, 0.0, 26.0, 22.0, 158.0, 66.0)
+	_exit_btn.pressed.connect(_on_exit_pressed)
+	_root.add_child(_exit_btn)
+
+	# --- Marcador central: bajas / tiempo / puntos ---
+	_progress_card = PanelContainer.new()
+	_progress_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_progress_card.add_theme_stylebox_override("panel", _card_style(Color("fff3dc"), 4, 18, 22.0, 7.0))
+	_place(_progress_card, 0.5, 0.0, 0.5, 0.0, -236.0, 18.0, 236.0, 94.0)
+	_root.add_child(_progress_card)
+	var prow := HBoxContainer.new()
+	prow.add_theme_constant_override("separation", 14)
+	prow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_progress_card.add_child(prow)
+	_kills_label = _stat_col(prow, "BAJAS", "0 / 6", 34)
+	_col_sep(prow)
+	_time_label = _stat_col(prow, "TIEMPO", "01:30", 34)
+	_col_sep(prow)
+	_score_label = _stat_col(prow, "PUNTOS", "0000", 34)
+
+	# --- Vidas (arriba a la derecha) ---
+	_hearts_card = PanelContainer.new()
+	_hearts_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hearts_card.add_theme_stylebox_override("panel", _card_style(Color("fff3dc"), 4, 18, 18.0, 6.0))
+	_place(_hearts_card, 1.0, 0.0, 1.0, 0.0, -206.0, 18.0, -26.0, 74.0)
+	_root.add_child(_hearts_card)
+	var hrow := HBoxContainer.new()
+	hrow.add_theme_constant_override("separation", 5)
+	hrow.alignment = BoxContainer.ALIGNMENT_CENTER
+	hrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hearts_card.add_child(hrow)
+	var vcap: Label = art.label("VIDAS", 13, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.75), "ui")
+	vcap.add_theme_font_override("font", art.spaced_font("ui", 2))
+	vcap.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	hrow.add_child(vcap)
+	for i in MAX_HP:
+		var h := HeartIcon.new()
+		h.custom_minimum_size = Vector2(30, 28)
+		h.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hrow.add_child(h)
+		_hearts.append(h)
+
+	# --- Botones de accion (abajo a la derecha) ---
+	_fire_btn = art.round_button("DISPARAR", ArtScript.RED, 132, 21, Color("fff3dc"))
+	_fire_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_place(_fire_btn, 1.0, 1.0, 1.0, 1.0, -166.0, -166.0, -34.0, -34.0)
+	_fire_btn.pressed.connect(_try_shoot)
+	_root.add_child(_fire_btn)
+
+	_scope_btn = art.round_button("MIRA", ArtScript.TEAL, 92, 20, Color("fff3dc"))
+	_scope_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_place(_scope_btn, 1.0, 1.0, 1.0, 1.0, -282.0, -144.0, -190.0, -52.0)
+	_scope_btn.pressed.connect(_toggle_scope)
+	_root.add_child(_scope_btn)
+
+	_ammo_chip = PanelContainer.new()
+	_ammo_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ammo_chip.add_theme_stylebox_override("panel", _card_style(Color("fff3dc"), 3, 13, 12.0, 4.0))
+	_place(_ammo_chip, 1.0, 1.0, 1.0, 1.0, -206.0, -210.0, -34.0, -176.0)
+	_root.add_child(_ammo_chip)
+	_ammo_label = art.label("MUNICIÓN 5/5", 13, ArtScript.INK, "ui")
+	_ammo_label.add_theme_font_override("font", art.spaced_font("ui", 1))
+	_ammo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ammo_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_ammo_chip.add_child(_ammo_label)
+
+	# --- Ayuda abajo a la izquierda ---
+	_hint = art.label("ARRASTRA PARA APUNTAR  ·  BOTÓN ROJO PARA DISPARAR", 16, Color("fff3dc"), "ui", 9, ArtScript.INK, Color(0, 0, 0, 0.25), Vector2(0, 2))
+	_hint.add_theme_font_override("font", art.spaced_font("ui", 1))
+	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(_hint, 0.0, 1.0, 0.0, 1.0, 30.0, -62.0, 620.0, -26.0)
+	_root.add_child(_hint)
+
+	_build_end_panel()
+
+
+func _stat_col(parent: HBoxContainer, caption: String, value: String, size: int) -> Label:
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_theme_constant_override("separation", -4)
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(col)
+	var cap: Label = art.label(caption, 13, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.72), "ui")
+	cap.add_theme_font_override("font", art.spaced_font("ui", 2))
+	cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(cap)
+	var val: Label = art.label(value, size, ArtScript.INK, "display")
+	val.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(val)
+	return val
+
+
+func _col_sep(parent: HBoxContainer) -> void:
+	var line := ColorRect.new()
+	line.color = Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.22)
+	line.custom_minimum_size = Vector2(2, 46)
+	line.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(line)
+
+
+func _restyle_round(btn: Button, bg: Color, diameter: int) -> void:
+	if btn == null:
+		return
+	btn.add_theme_font_override("font", art.font("display"))
+	btn.add_theme_font_size_override("font_size", 22 if diameter > 100 else 20)
+	for slot in ["normal", "hover", "pressed", "disabled"]:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = bg
+		sb.border_color = ArtScript.INK
+		sb.set_border_width_all(5)
+		sb.set_corner_radius_all(diameter / 2)
+		sb.anti_aliasing = true
+		sb.shadow_color = Color(0.07, 0.04, 0.02, 0.34)
+		if slot == "hover":
+			sb.bg_color = bg.lightened(0.08)
+			sb.shadow_size = 8
+			sb.shadow_offset = Vector2(0, 6)
+		elif slot == "pressed":
+			sb.bg_color = bg.darkened(0.16)
+			sb.shadow_size = 2
+			sb.shadow_offset = Vector2(0, 2)
+		elif slot == "disabled":
+			sb.bg_color = Color("9a8876")
+			sb.shadow_size = 2
+			sb.shadow_offset = Vector2(0, 2)
+		else:
+			sb.shadow_size = 8
+			sb.shadow_offset = Vector2(0, 6)
+		sb.content_margin_left = 4.0
+		sb.content_margin_right = 4.0
+		sb.content_margin_top = 4.0
+		sb.content_margin_bottom = 8.0
+		btn.add_theme_stylebox_override(slot, sb)
+
+
+func _build_end_panel() -> void:
+	_end_root = Control.new()
+	_end_root.name = "EndPanel"
+	art.full_rect(_end_root)
+	_end_root.visible = false
+	_root.add_child(_end_root)
+
+	var dim := ColorRect.new()
+	dim.color = Color(0.1, 0.06, 0.03, 0.58)
+	art.full_rect(dim)
+	_end_root.add_child(dim)
+
+	_end_card = PanelContainer.new()
+	_end_card.add_theme_stylebox_override("panel", _card_style(Color("fff3dc"), 5, 28, 34.0, 24.0))
+	_place(_end_card, 0.5, 0.5, 0.5, 0.5, -345.0, -226.0, 345.0, 226.0)
+	_end_card.pivot_offset = Vector2(345, 226)
+	_end_root.add_child(_end_card)
+
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 6)
+	_end_card.add_child(col)
+
+	var cap: Label = art.label("1 JUGADOR  ·  CAMPO DE TIRO", 15, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.72), "ui")
+	cap.add_theme_font_override("font", art.spaced_font("ui", 2))
+	cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(cap)
+
+	_end_title = art.label("¡VICTORIA!", 78, ArtScript.TEAL_DARK, "display", 14, ArtScript.INK, Color(0.05, 0.03, 0.01, 0.28), Vector2(0, 4))
+	_end_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(_end_title)
+
+	_end_sub = art.label("", 21, ArtScript.INK_SOFT, "ui")
+	_end_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_end_sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_end_sub.custom_minimum_size = Vector2(0, 34)
+	col.add_child(_end_sub)
+
+	var spacer := Control.new()
+	spacer.custom_minimum_size = Vector2(0, 8)
+	col.add_child(spacer)
+
+	var stats_card := PanelContainer.new()
+	stats_card.add_theme_stylebox_override("panel", _card_style(Color("f6e3c2"), 3, 18, 18.0, 10.0))
+	stats_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(stats_card)
+	var srow := HBoxContainer.new()
+	srow.add_theme_constant_override("separation", 10)
+	stats_card.add_child(srow)
+	_end_bajas = _stat_col(srow, "BAJAS", "0 / 6", 40)
+	_col_sep(srow)
+	_end_puntos = _stat_col(srow, "PUNTOS", "0000", 40)
+	_col_sep(srow)
+	_end_precision = _stat_col(srow, "PRECISIÓN", "0%", 40)
+
+	var spacer2 := Control.new()
+	spacer2.custom_minimum_size = Vector2(0, 8)
+	col.add_child(spacer2)
+
+	var brow := HBoxContainer.new()
+	brow.alignment = BoxContainer.ALIGNMENT_CENTER
+	brow.add_theme_constant_override("separation", 18)
+	col.add_child(brow)
+	_end_again = art.button("OTRA VEZ", ArtScript.RED, Color("fff3dc"), 36, "display", Vector2(270, 76))
+	_end_again.pressed.connect(_on_again_pressed)
+	brow.add_child(_end_again)
+	_end_menu = art.button("MENÚ", ArtScript.TEAL, Color("fff3dc"), 36, "display", Vector2(230, 76))
+	_end_menu.pressed.connect(_on_exit_pressed)
+	brow.add_child(_end_menu)
+
+	var spacer3 := Control.new()
+	spacer3.custom_minimum_size = Vector2(0, 2)
+	col.add_child(spacer3)
+	var tip: Label = art.label("CONSEJO: APUNTA A LA CABEZA PARA +150", 14, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.62), "ui")
+	tip.add_theme_font_override("font", art.spaced_font("ui", 1))
+	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(tip)
+
+
+func _on_again_pressed() -> void:
+	_play_sfx("click", -6.0)
+	reset_round()
+
+
+func _update_hud() -> void:
+	if _kills_label:
+		_kills_label.text = "%d / %d" % [_kills, TARGET_KILLS]
+	if _score_label:
+		_score_label.text = "%04d" % _score
+	if _ammo_label:
+		if _reloading > 0.0:
+			_ammo_label.text = "RECARGANDO…"
+			_ammo_label.add_theme_color_override("font_color", ArtScript.RED_DARK)
+			if _ammo_chip:
+				_ammo_chip.add_theme_stylebox_override("panel", _card_style(Color("ffd98a"), 3, 13, 12.0, 4.0))
+		else:
+			_ammo_label.text = "MUNICIÓN %d/%d" % [_ammo, MAG_SIZE]
+			_ammo_label.add_theme_color_override("font_color", ArtScript.RED if _ammo == 0 else ArtScript.INK)
+			if _ammo_chip:
+				_ammo_chip.add_theme_stylebox_override("panel", _card_style(Color("fff3dc"), 3, 13, 12.0, 4.0))
+	for i in _hearts.size():
+		var h: HeartIcon = _hearts[i]
+		h.full = i < _hp
+		h.queue_redraw()
+
+
+func _update_time_hud() -> void:
+	if _time_label == null:
+		return
+	var sec: int = int(ceil(_time_left))
+	_time_label.text = "%02d:%02d" % [sec / 60, sec % 60]
+	_time_label.add_theme_color_override("font_color", ArtScript.RED if sec <= 15 else ArtScript.INK)
+
+
+# ================================================================== QA
+func qa_prepare(kind: String) -> void:
+	_qa_mode = true
+	arena.bots_enabled = false
+	arena.qa_freeze = true
+	_cooldown = 0.0
+	_ammo = MAG_SIZE
+	if _banner:
+		_banner.visible = false
+	if kind == "livelose":
+		_qa_live = true
+		_qa_auto = false
+		arena.qa_freeze = false
+		arena.bots_enabled = true
+		arena.max_active = 1
+		arena.spawn_delay = 0.3
+		arena.up_duration = 2.6
+		arena.bot_first_shot = 0.35
+		arena.bot_hit_chance = 1.0
+		_update_hud()
+		return
+	if kind == "live":
+		_qa_live = true
+		_qa_auto = true
+		_qa_next_shot = 0.4
+		arena.qa_freeze = false
+		arena.bots_enabled = true
+		arena.max_active = 2
+		arena.spawn_delay = 0.35
+		arena.up_duration = 1.4
+		arena.bot_first_shot = 0.55
+		arena.bot_hit_chance = 0.5
+		_update_hud()
+		return
+	match kind:
+		"down":
+			_pitch = PITCH_MIN
+			_apply_cam()
+		"novm":
+			arena.set_viewmodel_visible(false)
+		"bots":
+			arena.qa_spawn([1, 3, 5])
+		"near":
+			arena.qa_spawn([2, 4])
+		"scope":
+			var b: Dictionary = arena.qa_set_bot_up(3, 0)
+			arena.qa_spawn([1], 1)
+			_aim_at_bot(b, false)
+			_scoped = true
+			_scope_amt = 1.0
+			arena.set_zoom(1.0)
+			arena.set_viewmodel_visible(false)
+		"hit":
+			var b: Dictionary = arena.qa_set_bot_up(4, 1)
+			_aim_at_bot(b, false)
+		"head":
+			var b: Dictionary = arena.qa_set_bot_up(4, 2)
+			_aim_at_bot(b, true)
+		"scopehit":
+			var b: Dictionary = arena.qa_set_bot_up(3, 0)
+			_aim_at_bot(b, true)
+			_scoped = true
+			_scope_amt = 1.0
+			arena.set_zoom(1.0)
+			arena.set_viewmodel_visible(false)
+		"endwin":
+			_kills = TARGET_KILLS
+			_score = 1250
+			_shots = 14
+			_hits = 9
+			_time_left = 41.0
+			_hp = 2
+			_update_hud()
+			_round_active = false
+			_ended = true
+			_end_win = true
+			_end_reason = ""
+			_show_end()
+		"endlose":
+			_hp = 0
+			_kills = 3
+			_score = 650
+			_shots = 11
+			_hits = 5
+			_time_left = 27.0
+			_update_hud()
+			_round_active = false
+			_ended = true
+			_end_win = false
+			_end_reason = "Te alcanzaron demasiadas veces."
+			_show_end()
+	_update_time_hud()
+
+
+func _qa_autopilot(delta: float) -> void:
+	# Piloto automatico solo para la prueba headless: apunta y dispara.
+	if _qa_next_shot > 0.0:
+		_qa_next_shot -= delta
+		if _qa_next_shot > 0.0:
+			return
+	_qa_next_shot = 0.55
+	if _ammo <= 0 or _reloading > 0.0 or _reload_wait > 0.0 or _cooldown > 0.0:
+		return
+	var b: Dictionary = arena.active_bot()
+	if b.is_empty():
+		return
+	_aim_at_bot(b, false)
+	_try_shoot()
+
+
+func _aim_at_bot(b: Dictionary, head: bool) -> void:
+	var node: Node3D = b.node
+	var s: float = float(b.scale)
+	var y: float = (1.67 if head else 1.13) * s
+	var target := Vector3(node.position.x, node.position.y + y, node.position.z)
+	var d: Vector3 = target - arena.cam.position
+	_yaw = clampf(rad_to_deg(atan2(-d.x, -d.z)), -YAW_LIMIT, YAW_LIMIT)
+	_pitch = clampf(rad_to_deg(atan2(d.y, sqrt(d.x * d.x + d.z * d.z))), PITCH_MIN, PITCH_MAX)
+	_apply_cam()
+
+
+func qa_fire() -> void:
+	if _ended:
+		return
+	_cooldown = 0.0
+	_try_shoot()
+
+
+# ================================================================== CONTROLES DIBUJADOS
+class CrosshairDraw extends Control:
+	var ink: Color
+	var cream: Color
+	var red: Color
+	var gap := 8.0
+
+	func _draw() -> void:
+		var c := size * 0.5
+		for d in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
+			var a: Vector2 = c + d * gap
+			var b: Vector2 = c + d * (gap + 11.0)
+			draw_line(a, b, ink, 6.0, true)
+			draw_line(a, b, cream, 2.6, true)
+		draw_circle(c, 5.2, ink)
+		draw_circle(c, 2.6, red)
+
+
+class HitMarkerDraw extends Control:
+	var head := false
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var col: Color = Color("ffd257") if head else Color("fff3dc")
+		var ink := Color("2a180e")
+		for d in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+			var a: Vector2 = c + d * 15.0
+			var b: Vector2 = c + d * 31.0
+			draw_line(a, b, ink, 9.0, true)
+			draw_line(a, b, col, 4.5, true)
+
+
+class ScopeReticle extends Control:
+	func _draw() -> void:
+		if size.y <= 0.0:
+			return
+		var c := size * 0.5
+		var r: float = size.y * 0.44
+		var ink := Color(0.055, 0.036, 0.024)
+		var soft := Color(0.08, 0.05, 0.03, 0.95)
+		# Anillo exterior grueso y aro interior
+		draw_arc(c, r + 2.0, 0.0, TAU, 128, ink, 26.0, true)
+		draw_arc(c, r - 13.0, 0.0, TAU, 128, Color(0.95, 0.88, 0.76, 0.65), 3.0, true)
+		# Cruz fina
+		draw_line(c + Vector2(-r, 0), c + Vector2(r, 0), soft, 3.0, true)
+		draw_line(c + Vector2(0, -r), c + Vector2(0, r), soft, 3.0, true)
+		# Postes gruesos en los extremos
+		for d in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
+			draw_line(c + d * (r * 0.62), c + d * (r - 6.0), soft, 12.0, true)
+		# Marcas de telemetria
+		for i in range(1, 5):
+			var off: float = r * 0.115 * float(i)
+			var ln: float = 8.0 if i % 2 == 1 else 13.0
+			for sgn in [-1.0, 1.0]:
+				draw_line(c + Vector2(-ln, off * sgn), c + Vector2(ln, off * sgn), soft, 2.6, true)
+				draw_line(c + Vector2(off * sgn, -ln), c + Vector2(off * sgn, ln), soft, 2.6, true)
+		# Punto central
+		draw_circle(c, 6.0, ink)
+		draw_circle(c, 3.2, Color("e04b2c"))
+
+
+class HeartIcon extends Control:
+	var full := true
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		var c := Vector2(w * 0.5, h * 0.40)
+		var r := w * 0.255
+		var col: Color = Color("d54a2c") if full else Color("c9b79c")
+		var ink := Color("2a180e")
+		for pass_i in 2:
+			var grow: float = 1.16 if pass_i == 0 else 1.0
+			var pc: Color = ink if pass_i == 0 else col
+			draw_circle(Vector2(c.x - r * 0.95 * grow, c.y - r * 0.12), r * 1.0 * grow, pc)
+			draw_circle(Vector2(c.x + r * 0.95 * grow, c.y - r * 0.12), r * 1.0 * grow, pc)
+			draw_colored_polygon(PackedVector2Array([
+				Vector2(c.x - r * 1.88 * grow, c.y + r * 0.22),
+				Vector2(c.x + r * 1.88 * grow, c.y + r * 0.22),
+				Vector2(c.x, h * 0.94),
+			]), pc)
+		if full:
+			draw_circle(Vector2(c.x - r * 1.1, c.y - r * 0.4), r * 0.28, Color(1, 1, 1, 0.42))

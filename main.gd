@@ -5,6 +5,7 @@ extends Node3D
 
 const ArtScript = preload("res://art.gd")
 const DioramaScript = preload("res://diorama.gd")
+const GameScript = preload("res://game.gd")
 
 const SFX := {
 	"shot": "res://assets/sfx/shot.wav",
@@ -12,10 +13,14 @@ const SFX := {
 	"pop": "res://assets/sfx/pop.wav",
 	"click": "res://assets/sfx/click.wav",
 	"start": "res://assets/sfx/start.wav",
+	"reload": "res://assets/sfx/reload.wav",
+	"headshot": "res://assets/sfx/headshot.wav",
+	"empty": "res://assets/sfx/empty.wav",
+	"end": "res://assets/sfx/end.wav",
 }
 
 const MODES := [
-	{"title": "1 JUGADOR", "body": "Duelo contra bots en el mapa de cartón. Próximamente."},
+	{"title": "1 JUGADOR", "body": "Duelo contra bots en el campo de tiro de cartón."},
 	{"title": "DUELO LAN", "body": "1 contra 1 por red local, sin internet. Próximamente."},
 	{"title": "FFA LAN", "body": "Todos contra todos, hasta 4 francotiradores. Próximamente."},
 ]
@@ -25,6 +30,8 @@ const PANEL_SIZE := Vector2(526, 676)
 
 var art: Node
 var diorama: Node3D
+var _game: Node3D
+var _ui_layer: CanvasLayer
 
 var _score := 0
 var _cooldown := 0.0
@@ -55,7 +62,11 @@ var _qa_shot := false
 var _qa_tap := false
 var _qa_step := 0.12
 var _qa_toast := -1
+var _qa_game := ""
+var _qa_fire := false
+var _qa_click_play := false
 var _qa_done := false
+var _qa_fired := false
 var _frame := 0
 
 
@@ -93,6 +104,15 @@ func _parse_args() -> void:
 			_qa_step = float(arg.trim_prefix("--qa-step="))
 		elif arg.begins_with("--qa-toast="):
 			_qa_toast = int(arg.trim_prefix("--qa-toast="))
+		elif arg.begins_with("--qa-game="):
+			_qa_game = arg.trim_prefix("--qa-game=")
+			_qa_mode = true
+		elif arg == "--qa-fire":
+			_qa_fire = true
+			_qa_mode = true
+		elif arg == "--qa-click-play":
+			_qa_click_play = true
+			_qa_mode = true
 
 
 # ================================================================== AUDIO
@@ -141,6 +161,8 @@ func _on_target_hit(points: int) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _game != null:
+		return
 	if event is InputEventScreenTouch and event.pressed:
 		shoot()
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -181,6 +203,50 @@ func _process(delta: float) -> void:
 
 	# Pruebas automaticas
 	_frame += 1
+	if _qa_mode and _qa_game != "" and _frame == 10:
+		_start_game()
+		_game.qa_prepare(_qa_game)
+	if _qa_fire and _game != null and not _qa_fired and _frame == 14:
+		_qa_fired = true
+		_game.qa_fire()
+	if _qa_game == "drag" and _game != null:
+		if _frame == 11:
+			# Arrastre: pulsar, mover y soltar (no debe disparar)
+			var p0 := Vector2(820.0, 300.0)
+			var pr := InputEventScreenTouch.new()
+			pr.index = 0
+			pr.position = p0
+			pr.pressed = true
+			get_viewport().push_input(pr, true)
+			for i in 4:
+				var dr := InputEventScreenDrag.new()
+				dr.index = 0
+				dr.relative = Vector2(-12.0, 5.0)
+				dr.position = p0 + dr.relative * float(i + 1)
+				get_viewport().push_input(dr, true)
+			var rl := InputEventScreenTouch.new()
+			rl.index = 0
+			rl.position = p0 + Vector2(-48.0, 20.0)
+			rl.pressed = false
+			get_viewport().push_input(rl, true)
+		elif _frame == 12:
+			# Toque rapido: debe disparar
+			for pressed in [true, false]:
+				var tp := InputEventScreenTouch.new()
+				tp.index = 0
+				tp.position = Vector2(820.0, 300.0)
+				tp.pressed = pressed
+				get_viewport().push_input(tp, true)
+	if _qa_click_play and _frame == 10:
+		_qa_click_play = false
+		# Toque real sobre el boton JUGAR del panel (pipeline de entrada normal)
+		for pressed in [true, false]:
+			var evm := InputEventMouseButton.new()
+			evm.button_index = MOUSE_BUTTON_LEFT
+			evm.pressed = pressed
+			evm.position = Vector2(289.0, 456.0)
+			evm.global_position = evm.position
+			get_viewport().push_input(evm)
 	if _qa_mode and not _qa_done and _frame == 10:
 		_qa_done = true
 		if _qa_toast >= 0:
@@ -209,6 +275,7 @@ func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 5
 	add_child(layer)
+	_ui_layer = layer
 
 	var root := Control.new()
 	root.name = "UI"
@@ -317,7 +384,7 @@ func _build_panel(root: Control) -> void:
 	foot.size = Vector2(462, 20)
 	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel.add_child(foot)
-	var foot_l: Label = art.label("v0.2  ·  DEMO DE ESTILO", 14, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.66))
+	var foot_l: Label = art.label("v0.3  ·  1 JUGADOR", 14, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.66))
 	foot_l.add_theme_font_override("font", art.spaced_font("ui", 2))
 	foot_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	foot.add_child(foot_l)
@@ -549,7 +616,40 @@ func _build_toast(root: Control) -> void:
 
 func _on_menu_pressed(idx: int) -> void:
 	_play("click", -5.0)
+	if idx == 0:
+		_start_game()
+		return
 	_show_toast(idx)
+
+
+# ================================================================== PARTIDA (1 JUGADOR)
+func _start_game() -> void:
+	if _game != null:
+		return
+	if _toast:
+		_toast.visible = false
+	diorama.visible = false
+	diorama.set_process(false)
+	_ui_layer.visible = false
+	_game = GameScript.new()
+	_game.name = "Game"
+	_game.sfx_play = Callable(self, "_play")
+	_game.exit_requested.connect(_exit_game)
+	add_child(_game)
+
+
+func _exit_game() -> void:
+	if _game != null:
+		_game.queue_free()
+		_game = null
+	if _qa_done or _screenshot_path != "":
+		return
+	diorama.visible = true
+	diorama.set_process(true)
+	if diorama.cam:
+		diorama.cam.make_current()
+	_ui_layer.visible = true
+	_play("click", -6.0)
 
 
 func _show_toast(idx: int) -> void:
