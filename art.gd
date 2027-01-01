@@ -64,6 +64,8 @@ func _build_texture(name: String) -> Texture2D:
 			return _make_radial_tex()
 		"sky":
 			return _make_sky_tex()
+		"skyroof":
+			return _make_skyroof_tex()
 		"hole":
 			return _make_hole_tex()
 		"tape":
@@ -134,6 +136,28 @@ func _make_sky_tex() -> ImageTexture:
 		for x in w:
 			var grain: float = (_hash(float(x), float(y)) - 0.5) * 0.035
 			img.set_pixel(x, y, Color(c.r + grain, c.g + grain, c.b + grain, 1.0))
+	return ImageTexture.create_from_image(img)
+
+
+func _make_skyroof_tex() -> ImageTexture:
+	# Techo de cielo para cuando se mira hacia arriba: mismo azul que el borde
+	# superior de las paredes de cielo, aclarando hacia el cénit, con grano de papel.
+	var size := 128
+	var img := Image.create(size, size, false, Image.FORMAT_RGB8)
+	var edge := Color("2f6d86")
+	var mid := Color("4a8fa4")
+	var top := Color("5fa3b4")
+	for y in size:
+		for x in size:
+			var u := (float(x) + 0.5) / size * 2.0 - 1.0
+			var v := (float(y) + 0.5) / size * 2.0 - 1.0
+			var d: float = clampf(sqrt(u * u + v * v), 0.0, 1.0)
+			var c: Color = mid.lerp(edge, smoothstep(0.35, 0.98, d))
+			c = c.lerp(top, clampf(1.0 - d / 0.35, 0.0, 1.0) * 0.55)
+			var grain: float = (_hash(float(x), float(y)) - 0.5) * 0.03
+			var fiber: float = sin((float(x) * 0.22 + float(y) * 0.11)) * 0.01
+			img.set_pixel(x, y, Color(c.r + grain + fiber, c.g + grain + fiber, c.b + grain + fiber, 1.0))
+	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
 
@@ -659,6 +683,200 @@ func make_target(variant: int = 0) -> Node3D:
 	# Placa del casco
 	_piece(root, circle_points(0.065, Vector2(0.0, 1.90), 18), 0.03, CREAM, 0.125, 0.018)
 	_piece(root, circle_points(0.025, Vector2(0.0, 1.90), 12), 0.02, accent, 0.15, 0.0)
+	return root
+
+
+func make_person(style: Dictionary = {}) -> Node3D:
+	# Personaje de carton configurable: objetivo VIP, doctor, chef, jardinero,
+	# invitada, camarero, mensajero... Misma silueta que make_target (para que
+	# las colisiones y el disparo funcionen igual) pero con ropa y accesorios.
+	var root := Node3D.new()
+	root.name = "Person"
+	var suit: Color = style.get("suit", OLIVE)
+	var suit_dark: Color = style.get("suit_dark", suit.darkened(0.2))
+	var pants: Color = style.get("pants", Color("3f3c52"))
+	var accent: Color = style.get("accent", MUSTARD)
+	var skin: Color = style.get("skin", SKIN)
+	var shirt: Color = style.get("shirt", CREAM)
+	var hat: String = str(style.get("hat", "cap"))
+	var hat_col: Color = style.get("hat_col", accent)
+	var hair: Color = style.get("hair", Color("4a2f1e"))
+	var long_coat: bool = bool(style.get("coat", false))
+	var skirt: bool = bool(style.get("skirt", false))
+	var tie: bool = bool(style.get("tie", false))
+	var apron: Color = style.get("apron", Color(0, 0, 0, 0))
+	var glasses: bool = bool(style.get("glasses", false))
+	var beard: Color = style.get("beard", Color(0, 0, 0, 0))
+	var mustache: bool = bool(style.get("mustache", true))
+	var star: bool = bool(style.get("star", false))
+	var sash: bool = bool(style.get("sash", false))
+	var bag: bool = bool(style.get("bag", false))
+	var scarf: bool = bool(style.get("scarf", false))
+	var bowtie: bool = bool(style.get("bowtie", false))
+	var mustache_col: Color = style.get("mustache_col", hair)
+
+	# Piernas o falda
+	if skirt:
+		for sx in [-0.12, 0.12]:
+			_piece(root, rect_points(sx - 0.07, 0.12, sx + 0.07, 0.46), 0.09, skin, -0.02, 0.02)
+			_piece(root, rounded_rect_points(sx - 0.13, 0.0, sx + 0.13, 0.15, 0.045, 3), 0.11, Color("3a2416"), 0.0, 0.026)
+		var skirt_pts := PackedVector2Array([Vector2(-0.25, 0.90), Vector2(0.25, 0.90), Vector2(0.50, 0.34), Vector2(0.42, 0.28), Vector2(-0.42, 0.28), Vector2(-0.50, 0.34)])
+		_piece(root, skirt_pts, 0.18, suit, 0.0, 0.04)
+		_piece(root, rounded_rect_points(-0.46, 0.25, 0.46, 0.34, 0.03, 3), 0.06, suit_dark, 0.08, 0.02)
+	else:
+		for sx in [-0.16, 0.16]:
+			_piece(root, rect_points(sx - 0.13, 0.12, sx + 0.13, 0.64), 0.10, pants, -0.02, 0.025)
+			_piece(root, rounded_rect_points(sx - 0.18, 0.0, sx + 0.18, 0.17, 0.05, 3), 0.12, Color("3a2416"), 0.0, 0.028)
+
+	# Torso o abrigo largo
+	if long_coat:
+		var coat_pts := PackedVector2Array([Vector2(-0.34, 0.40), Vector2(0.34, 0.40), Vector2(0.46, 1.16), Vector2(0.35, 1.38), Vector2(-0.35, 1.38), Vector2(-0.46, 1.16)])
+		_piece(root, coat_pts, 0.18, suit, 0.0, 0.04)
+		_piece(root, PackedVector2Array([Vector2(-0.15, 1.37), Vector2(0.15, 1.37), Vector2(0.05, 0.80), Vector2(-0.05, 0.80)]), 0.035, shirt, 0.095, 0.016)
+		_piece(root, PackedVector2Array([Vector2(-0.22, 1.36), Vector2(-0.05, 1.36), Vector2(-0.01, 0.96), Vector2(-0.16, 1.0)]), 0.03, suit_dark, 0.11, 0.015)
+		_piece(root, PackedVector2Array([Vector2(0.22, 1.36), Vector2(0.05, 1.36), Vector2(0.01, 0.96), Vector2(0.16, 1.0)]), 0.03, suit_dark, 0.11, 0.015)
+		for by in [0.58, 0.76, 0.94]:
+			_piece(root, circle_points(0.026, Vector2(0.13, by), 10), 0.03, accent, 0.10, 0.0)
+	else:
+		var torso_pts := PackedVector2Array([Vector2(-0.33, 0.58), Vector2(0.33, 0.58), Vector2(0.46, 1.14), Vector2(0.35, 1.36), Vector2(-0.35, 1.36), Vector2(-0.46, 1.14)])
+		_piece(root, torso_pts, 0.16, suit, 0.0, 0.04)
+		_piece(root, PackedVector2Array([Vector2(-0.13, 1.36), Vector2(0.13, 1.36), Vector2(0.02, 1.05), Vector2(-0.02, 1.05)]), 0.03, shirt, 0.09, 0.015)
+		if tie:
+			_piece(root, PackedVector2Array([Vector2(-0.05, 1.31), Vector2(0.05, 1.31), Vector2(0.065, 1.05), Vector2(0.0, 0.94), Vector2(-0.065, 1.05)]), 0.025, accent, 0.11, 0.016)
+		if bowtie:
+			_piece(root, PackedVector2Array([Vector2(-0.005, 1.29), Vector2(-0.13, 1.35), Vector2(-0.13, 1.23)]), 0.025, accent, 0.115, 0.015)
+			_piece(root, PackedVector2Array([Vector2(0.005, 1.29), Vector2(0.13, 1.35), Vector2(0.13, 1.23)]), 0.025, accent, 0.115, 0.015)
+			_piece(root, circle_points(0.035, Vector2(0.0, 1.29), 12), 0.03, accent, 0.125, 0.012)
+		_piece(root, rounded_rect_points(-0.37, 0.58, 0.37, 0.70, 0.03), 0.035, Color("3a2416"), 0.095, 0.02)
+		_piece(root, rounded_rect_points(-0.075, 0.585, 0.075, 0.715, 0.02), 0.03, accent, 0.125, 0.015)
+
+	# Delantal, banda y estrella de VIP
+	if apron.a > 0.01:
+		var ap := Color(apron.r, apron.g, apron.b, 1.0)
+		_piece(root, PackedVector2Array([Vector2(-0.25, 1.13), Vector2(0.25, 1.13), Vector2(0.31, 0.46), Vector2(-0.31, 0.46)]), 0.05, ap, 0.092, 0.022)
+		_piece(root, rounded_rect_points(-0.16, 0.60, 0.16, 0.74, 0.04), 0.025, ap.darkened(0.16), 0.135, 0.014)
+	if sash:
+		_piece(root, rotated_rect_points(Vector2(0.0, 0.98), 0.14, 1.02, 38.0), 0.035, accent, 0.095, 0.022)
+	if star:
+		_piece(root, star_points(0.12, 0.058, 5, 0.0, Vector2(0.21, 1.17)), 0.035, accent, 0.14, 0.018)
+		_piece(root, circle_points(0.04, Vector2(0.21, 1.17), 10), 0.03, CREAM, 0.155, 0.0)
+
+	# Brazos, puños y manos
+	_piece(root, PackedVector2Array([Vector2(-0.45, 1.26), Vector2(-0.65, 1.15), Vector2(-0.60, 0.72), Vector2(-0.40, 0.70), Vector2(-0.39, 1.08)]), 0.10, suit_dark, 0.0, 0.035)
+	_piece(root, PackedVector2Array([Vector2(0.45, 1.26), Vector2(0.65, 1.15), Vector2(0.60, 0.72), Vector2(0.40, 0.70), Vector2(0.39, 1.08)]), 0.10, suit_dark, 0.0, 0.035)
+	_piece(root, rounded_rect_points(-0.62, 0.70, -0.42, 0.80, 0.03), 0.075, shirt, 0.055, 0.018)
+	_piece(root, rounded_rect_points(0.42, 0.70, 0.62, 0.80, 0.03), 0.075, shirt, 0.055, 0.018)
+	_piece(root, circle_points(0.085, Vector2(-0.50, 0.68), 18), 0.13, skin, 0.04, 0.025)
+	_piece(root, circle_points(0.085, Vector2(0.50, 0.68), 18), 0.13, skin, 0.04, 0.025)
+	if bag:
+		_piece(root, rotated_rect_points(Vector2(0.18, 1.0), 0.075, 0.8, 52.0), 0.025, Color("5a3a22"), 0.10, 0.014)
+		_piece(root, rounded_rect_points(0.44, 0.54, 0.80, 0.86, 0.05, 3), 0.12, Color("7a4a2a"), 0.02, 0.03)
+		_piece(root, rounded_rect_points(0.44, 0.70, 0.80, 0.78, 0.025, 2), 0.035, accent, 0.09, 0.012)
+
+	# Pelo trasero (si lleva sombrero), cuello y cabeza
+	if hat != "none":
+		_piece(root, rounded_rect_points(-0.34, 1.56, 0.34, 1.82, 0.12, 4), 0.10, hair, -0.04, 0.03)
+	_piece(root, rounded_rect_points(-0.12, 1.34, 0.12, 1.50, 0.04, 2), 0.10, skin.darkened(0.06), 0.01, 0.02)
+	if scarf:
+		_piece(root, PackedVector2Array([Vector2(-0.22, 1.40), Vector2(0.22, 1.40), Vector2(0.0, 1.20)]), 0.06, accent, 0.085, 0.022)
+	_piece(root, circle_points(0.31, Vector2(0.0, 1.67), 30), 0.16, skin, 0.02, 0.04)
+	_piece(root, circle_points(0.065, Vector2(-0.31, 1.64), 14), 0.10, skin, 0.0, 0.02)
+	_piece(root, circle_points(0.065, Vector2(0.31, 1.64), 14), 0.10, skin, 0.0, 0.02)
+	if beard.a > 0.01:
+		_piece(root, ellipse_points(Vector2(0.0, 1.42), 0.28, 0.33, 0.0, 22), 0.10, beard, 0.075, 0.032)
+	if glasses:
+		for sx in [-0.118, 0.118]:
+			_piece(root, circle_points(0.132, Vector2(sx, 1.70), 22), 0.03, Color("c9952e"), 0.082, 0.022)
+		_piece(root, rounded_rect_points(-0.04, 1.685, 0.04, 1.72, 0.012, 2), 0.03, Color("c9952e"), 0.082, 0.012)
+	for sx in [-0.115, 0.115]:
+		_piece(root, circle_points(0.08, Vector2(sx, 1.70), 20), 0.03, WHITE, 0.10, 0.02)
+		_piece(root, circle_points(0.036, Vector2(sx * 0.82, 1.692), 14), 0.03, INK, 0.13, 0.0)
+		_piece(root, circle_points(0.013, Vector2(sx * 0.82 - 0.013, 1.707), 10), 0.02, WHITE, 0.15, 0.0)
+	_piece(root, rotated_rect_points(Vector2(-0.118, 1.825), 0.21, 0.05, -10.0), 0.03, hair, 0.12, 0.015)
+	_piece(root, rotated_rect_points(Vector2(0.118, 1.825), 0.21, 0.05, 10.0), 0.03, hair, 0.12, 0.015)
+	_piece(root, circle_points(0.052, Vector2(0.0, 1.625), 16), 0.06, Color("e79f70"), 0.12, 0.015)
+	if mustache:
+		_piece(root, ellipse_points(Vector2(-0.082, 1.548), 0.115, 0.052, 14.0, 18), 0.03, mustache_col, 0.12, 0.02)
+		_piece(root, ellipse_points(Vector2(0.082, 1.548), 0.115, 0.052, -14.0, 18), 0.03, mustache_col, 0.12, 0.02)
+		if bool(style.get("handlebar", false)):
+			_piece(root, circle_points(0.045, Vector2(-0.185, 1.57), 12), 0.03, mustache_col, 0.12, 0.016)
+			_piece(root, circle_points(0.045, Vector2(0.185, 1.57), 12), 0.03, mustache_col, 0.12, 0.016)
+	else:
+		_piece(root, rounded_rect_points(-0.06, 1.505, 0.06, 1.535, 0.014, 2), 0.03, Color("8a3a2a"), 0.115, 0.012)
+
+	# Sombreros / tocados
+	match hat:
+		"fedora":
+			_piece(root, ellipse_points(Vector2(0.0, 1.86), 0.60, 0.13, -4.0, 26), 0.14, hat_col, 0.045, 0.036)
+			_piece(root, rounded_rect_points(-0.35, 1.84, 0.35, 2.20, 0.10, 4), 0.16, hat_col, 0.06, 0.04)
+			_piece(root, ellipse_points(Vector2(0.0, 2.16), 0.13, 0.036, 0.0, 14), 0.03, hat_col.darkened(0.22), 0.145, 0.014)
+			_piece(root, rounded_rect_points(-0.35, 1.86, 0.35, 1.98, 0.03, 2), 0.04, accent, 0.145, 0.022)
+		"toque":
+			_piece(root, rounded_rect_points(-0.29, 1.84, 0.29, 1.97, 0.04, 3), 0.12, Color("fffaf0"), 0.06, 0.03)
+			_piece(root, rounded_rect_points(-0.25, 1.94, 0.25, 2.28, 0.06, 3), 0.14, Color("fffaf0"), 0.055, 0.036)
+			for px in [-0.21, 0.0, 0.21]:
+				_piece(root, circle_points(0.165, Vector2(px, 2.30), 18), 0.14, Color("fffaf0"), 0.07, 0.03)
+			_piece(root, rounded_rect_points(-0.25, 1.88, 0.25, 1.93, 0.02, 2), 0.03, Color("d8cdb8"), 0.135, 0.0)
+		"straw":
+			_piece(root, ellipse_points(Vector2(0.0, 1.86), 0.66, 0.15, 0.0, 26), 0.12, hat_col, 0.045, 0.034)
+			_piece(root, rounded_rect_points(-0.27, 1.85, 0.27, 2.16, 0.08, 4), 0.14, hat_col, 0.06, 0.036)
+			_piece(root, rounded_rect_points(-0.27, 1.86, 0.27, 1.96, 0.025, 2), 0.035, accent, 0.135, 0.018)
+		"sunhat":
+			_piece(root, ellipse_points(Vector2(0.0, 1.86), 0.70, 0.17, -5.0, 28), 0.12, hat_col, 0.04, 0.034)
+			_piece(root, rounded_rect_points(-0.28, 1.87, 0.28, 2.13, 0.09, 4), 0.14, hat_col, 0.06, 0.036)
+			_piece(root, rounded_rect_points(-0.28, 1.87, 0.28, 1.98, 0.025, 2), 0.04, accent, 0.135, 0.02)
+			_piece(root, circle_points(0.075, Vector2(0.22, 1.97), 14), 0.04, accent, 0.155, 0.018)
+		"cap":
+			_piece(root, rounded_rect_points(-0.33, 1.85, 0.33, 2.12, 0.14, 4), 0.15, hat_col, 0.06, 0.038)
+			_piece(root, rounded_rect_points(-0.42, 1.82, 0.34, 1.93, 0.05, 3), 0.10, hat_col.darkened(0.16), 0.115, 0.03)
+			_piece(root, circle_points(0.045, Vector2(0.0, 2.12), 12), 0.04, accent, 0.14, 0.018)
+		"mirror":
+			_piece(root, rounded_rect_points(-0.33, 1.86, 0.33, 1.94, 0.03, 2), 0.07, Color("4a3a2c"), 0.06, 0.022)
+			_piece(root, circle_points(0.135, Vector2(0.0, 1.96), 20), 0.05, Color("2a180e"), 0.10, 0.02)
+			_piece(root, circle_points(0.105, Vector2(0.0, 1.96), 20), 0.05, Color("d7e2de"), 0.115, 0.0)
+			_piece(root, circle_points(0.035, Vector2(-0.035, 1.99), 10), 0.03, WHITE, 0.14, 0.0)
+		_:
+			_piece(root, ellipse_points(Vector2(0.0, 1.86), 0.33, 0.17, 0.0, 20), 0.10, hair, 0.03, 0.03)
+	return root
+
+
+func make_briefcase(tint: Color = Color("7a4a2a")) -> Node3D:
+	# Maletin de carton con refuerzos dorados (objetivo de la mision 2).
+	var root := Node3D.new()
+	root.name = "Briefcase"
+	var gold := Color("f4b53f")
+	var dark := tint.darkened(0.28)
+	var light := tint.lightened(0.10)
+	# Asa
+	_piece(root, rect_points(-0.15, 0.58, -0.09, 0.74), 0.07, dark, 0.0, 0.02)
+	_piece(root, rect_points(0.09, 0.58, 0.15, 0.74), 0.07, dark, 0.0, 0.02)
+	_piece(root, rounded_rect_points(-0.17, 0.70, 0.17, 0.78, 0.035, 3), 0.08, dark, 0.0, 0.022)
+	# Cuerpo
+	_piece(root, rounded_rect_points(-0.44, 0.0, 0.44, 0.60, 0.08, 4), 0.26, tint, 0.0, 0.045)
+	_piece(root, rounded_rect_points(-0.26, 0.0, -0.20, 0.60, 0.02, 2), 0.05, dark, 0.075, 0.016)
+	_piece(root, rounded_rect_points(0.20, 0.0, 0.26, 0.60, 0.02, 2), 0.05, dark, 0.075, 0.016)
+	# Esquinas y broches dorados
+	for sx in [-0.44, 0.44]:
+		for sy in [0.0, 0.60]:
+			var cx: float = sx + (-0.075 if sx < 0.0 else 0.075)
+			var cy: float = sy + (0.065 if sy < 0.01 else -0.065)
+			_piece(root, rounded_rect_points(cx - 0.10, cy - 0.065, cx + 0.10, cy + 0.065, 0.03, 2), 0.04, gold, 0.085, 0.02)
+	for bx in [-0.23, 0.23]:
+		_piece(root, rounded_rect_points(bx - 0.055, 0.47, bx + 0.055, 0.57, 0.018, 2), 0.04, gold, 0.095, 0.018)
+	# Bolsillo frontal y placa
+	_piece(root, rounded_rect_points(-0.24, 0.10, 0.24, 0.36, 0.05, 3), 0.05, light, 0.09, 0.022)
+	_piece(root, rounded_rect_points(-0.17, 0.40, 0.17, 0.50, 0.025, 2), 0.035, gold, 0.10, 0.016)
+	var lbl := Label3D.new()
+	lbl.text = "CONFIDENCIAL"
+	lbl.font = font("ui")
+	lbl.font_size = 34
+	lbl.pixel_size = 0.00155
+	lbl.modulate = CREAM
+	lbl.outline_modulate = INK
+	lbl.outline_size = 12
+	lbl.shaded = false
+	lbl.position = Vector3(0.0, 0.45, 0.125)
+	root.add_child(lbl)
 	return root
 
 

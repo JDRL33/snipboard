@@ -1,15 +1,34 @@
 # Snipboard
 
 Juego de sniper 3D en primera persona, con todo el mundo hecho de carton, para Android en horizontal.
-Multijugador por LAN (Duelo 1v1 y FFA 4) y single player contra bots.
+Misiones de sigilo estilo Hitman / Silent Assassin, campo de tiro contra bots y multijugador LAN (Duelo 1v1 y FFA 4, proximamente).
 
-**Estado actual: v0.7 · jugable en el navegador (GitHub Pages).**
+**Estado actual: v0.8 · jugable en el navegador (GitHub Pages).**
 
 **Jugar en el navegador:** https://jdrl33.github.io/snipboard/ (se actualiza solo en cada push; no hace falta instalar nada). En movil, gira el telefono en horizontal; en PC se juega con raton y teclado (WASD, clic para apuntar/disparar, clic derecho o Z para la mira).
 
- La web y el APK abren el menu principal (diorama de carton animado con franco, diana, lata, molino, nubes y sol de papel; toca la pantalla o pulsa espacio para disparar a la diana) y el boton **JUGAR** lanza una partida FPS de francotiradores contra bots en una plaza de carton grande (32 x 28 m) con muros y coberturas para esconderse:
+ La web y el APK abren el menu principal (diorama de carton animado con franco, diana, lata, molino, nubes y sol de papel; toca la pantalla o pulsa espacio para disparar a la diana).
 
-- Vista en primera persona con movimiento libre: **mitad izquierda** de la pantalla es un joystick virtual para moverte (o **WASD / flechas**, **Mayus** para esprintar). **Mitad derecha** apunta arrastrando; un toque rapido dispara (o boton rojo DISPARAR / espacio). **MIRA** (o clic derecho / Z) activa el visor telescopico; **R** recarga; **SALIR** vuelve al menu.
+### MISIONES SIGILOSAS (v0.8, estilo Hitman / Silent Assassin)
+
+El boton principal **MISIONES SIGILOSAS** abre un tablero con tres expedientes en una villa-jardin grande de carton (52 x 41 m: fachada de mansion al norte, plaza con fuente, invernadero, piscina, gazebo, furgoneta de extraccion):
+
+1. **EL BARON**: elimina al Baron de Carton, que pasea por la terraza y se detiene junto a la fuente.
+2. **LA VALIJA**: destruye de un disparo la valija confidencial sobre el pedestal de la plaza.
+3. **EL DOCTOR**: elimina al Doctor, que ronda el jardin este entre el invernadero y la piscina.
+
+- **Guardias con vision, sospecha y alarma**: cada guardia patrulla con un cono de vision; si te ve, la barra de sospecha sube (primero "?", luego "!"). Al descubrirte o al oir un disparo cerca se activa la alarma global y los guardias pasan a buscar y disparar. Los disparos lejanos solo hacen investigar.
+- **Civiles**: si ven el arma, un cadaver o el objetivo caer, gritan y alertan a la seguridad. Los cuerpos quedan en el suelo y los guardias que los descubren dan la alarma.
+- **Escondites**: seis zonas de arbustos marcan "OCULTO" en el HUD. Mientras estas oculto los guardias no te ven (salvo que esten en alerta y muy cerca). El objetivo tambien escapa si oye disparos cerca.
+- **Extraccion**: cumplido el objetivo, el HUD marca "ESCAPA A LA FURGONETA"; llega al circulo verde junto a la furgoneta del suroeste para cerrar la mision.
+- **Valoracion final**: *ASESINO SILENCIOSO* (sin alarma, sin bajas colaterales, sin cuerpos descubiertos y objetivo a la cabeza), *PROFESIONAL* (sin alarma) o *BRUTO*, con bonificaciones de puntos por silencio, limpieza y tiempo. El panel final permite reintentar o pasar a **SIGUIENTE** expediente.
+- HUD de mision: expediente, objetivo, reloj, estado (EN CALMA / SOSPECHA / ALERTA / OCULTO), barra de sospecha, informe de inteligencia y avisos centrales.
+
+### 1 JUGADOR · CAMPO DE TIRO
+
+El boton **1 JUGADOR** lanza el modo FPS de francotiradores contra bots en una plaza de carton grande (32 x 28 m) con muros y coberturas para esconderse:
+
+- Vista en primera persona con movimiento libre: **mitad izquierda** de la pantalla es un joystick virtual para moverte (o **WASD / flechas**, **Mayus** para esprintar). **Mitad derecha** apunta arrastrando; un toque rapido dispara. Botones en pantalla: **DISPARAR** rojo a la izquierda y a la derecha, **RECARGA** y **MIRA** a la derecha (tambien espacio para disparar, clic derecho / Z para la mira, R para recargar); **SALIR** vuelve al menu.
 - Disparo de francotirador: sin mira el tiro se dispersa (mas aun en movimiento); con la mira es preciso al centro. Botones y joystick se dibujan en pantalla.
 - **Coberturas automaticas**: al acercarte a cajas, barriles o paredes te agachas solo (la camara baja); al llegar al borde de una pared te arrimas hacia su centro para quedar tapado. Agachado tras un muro los bots no te ven.
 - **Bots con vision real**: aparecen lejos y fuera de tu vista (tampoco ellos te ven al salir), patrullan la plaza sin perseguirte y solo te van a buscar cuando entran en su cono de vision; si te pierden vuelven a buscar cerca de donde te vieron. Disparan trazadoras de carton con aviso "!"; +100 por cuerpo, +150 a la cabeza.
@@ -27,6 +46,7 @@ Multijugador por LAN (Duelo 1v1 y FFA 4) y single player contra bots.
   - `art.gd`: paleta, texturas de carton, materiales con contorno de tinta, recortables y modelos.
   - `diorama.gd`: escena 3D en capas del menu, animacion ambiental y efectos de disparo.
   - `arena.gd`: escenario 3D del modo 1 jugador (plaza de carton, coberturas, bots que patrullan y disparan, trazadoras y efectos).
+  - `stealth.gd`: villa-jardin y logica de las misiones sigilosas (objetivos, guardias, civiles, sospecha, alarma, escondites, extraccion y valoracion).
   - `game.gd`: logica FPS (movimiento y colision, joystick, apuntado, mira, disparo con dispersion, vida regenerable, feed de bajas, medallas, HUD y fin de ronda).
   - `main.gd`: menu, interfaz dibujada a medida (logotipo, panel, botones, marcador), audio y cambio de escena.
   - `shaders/`: carton con contorno tipo dibujo, recortes, silueta de tinta y mascara de mira.
@@ -56,8 +76,11 @@ Argumentos utiles despues de `--` (solo para pruebas):
 
 - `--screenshot=ruta.png --shot-frame=20`: guarda una captura y sale.
 - `--qa --qa-shot --qa-step=0.135 --shot-frame=16`: congela la animacion y dispara en el fotograma 10.
-- `--qa --qa-toast=1 --shot-frame=26`: muestra el aviso de un modo (1 o 2).
-- `--qa-click-play --shot-frame=13`: pulsa el boton JUGAR con un clic simulado y entra al modo 1 jugador.
+- `--qa --qa-toast=1 --shot-frame=26`: muestra el aviso de un modo (1 = DUELO LAN, 2 = FFA LAN).
+- `--qa-click-play --shot-frame=13`: pulsa con un clic simulado el boton principal del menu (abre MISIONES SIGILOSAS).
+- `--qa-missions --shot-frame=24`: muestra el tablero de seleccion de expedientes.
+- `--qa-mission=N` (0, 1 o 2) elige el expediente para las pruebas `stealth*`.
+- `--qa-game=stealth*` con `--qa-mission=N`: estados de prueba de las misiones: `stealth`, `stealth_target`, `stealth_object`, `stealth_hide`, `stealth_alert`, `stealth_extract`, `stealth_end`, `stealth_live` (IA real: patrulla, detecta, alarma y dispara). Combinables con `--qa-fire` para disparar en el fotograma 14 y con `--shot-frame=N` para capturas.
 - `--qa-game=<tipo> --shot-frame=N`: abre la partida en un estado de prueba: `bots`, `near`, `scope`, `hit`, `head`, `scopehit`, `endwin`, `endlose`, `down`, `novm`, `empty`, `drag`, `move` (joystick izquierdo simulado; imprime la posicion a los fotogramas 55, 100 y 140), `cover` (jugador junto al borde de un muro: agachado y arrimado), `lookleft`, `lookright`, `lookback` (vistas a los lados y atras), `botback` (bot de espaldas), `live` (piloto automatico), `livelose` (bots que te eliminan).
 - `--qa-game=hit --qa-fire --shot-frame=19`: dispara en el fotograma 14 (util con `hit`, `head`, `scopehit`).
 - `--qa-game=live` (o `livelose`): prueba automatica sin ventana (con `--headless --fixed-fps 30 --quit-after N`) que juega, gana/pierde, reinicia y vuelve al menu.

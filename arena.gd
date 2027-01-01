@@ -182,6 +182,22 @@ func set_crouch(amount: float) -> void:
 	_vm_crouch = clampf(amount, 0.0, 1.0)
 
 
+func eye_height() -> float:
+	return EYE_HEIGHT
+
+
+func crouch_height() -> float:
+	return CROUCH_EYE
+
+
+func player_radius() -> float:
+	return PLAYER_RADIUS
+
+
+func bot_scale() -> float:
+	return BOT_SCALE
+
+
 func cover_at(pos: Vector3) -> Dictionary:
 	# Devuelve la cobertura mas cercana: {crouch: 0..1, lean: Vector2 (XZ), wall: bool}.
 	# crouch crece al acercarse a cajas, barriles o paredes; el lean arrima al
@@ -527,6 +543,8 @@ func _build_sky() -> void:
 	for w in walls:
 		var sky: MeshInstance3D = art.quad(w[0], sky_mat, w[1], w[2], self, "Sky")
 		sky.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var roof: MeshInstance3D = art.quad(Vector2(200, 200), art.textured_unshaded(art.tex("skyroof")), Vector3(0.0, 50.0, 0.0), Vector3(-90.0, 0.0, 0.0), self, "SkyRoof")
+	roof.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Sol por capas
 	var sx := 16.5
 	var sy := 11.0

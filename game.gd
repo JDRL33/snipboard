@@ -4,9 +4,11 @@ extends Node3D
 ## raton, disparo, recarga, vidas, puntos y panel de fin de ronda.
 
 signal exit_requested
+signal next_mission_requested(mission_idx: int)
 
 const ArtScript = preload("res://art.gd")
 const ArenaScript = preload("res://arena.gd")
+const StealthScript = preload("res://stealth.gd")
 const ScopeShader = preload("res://shaders/scope.gdshader")
 
 const TARGET_KILLS := 6
@@ -24,6 +26,11 @@ const JOY_RADIUS := 62.0
 var art: Node
 var arena: Node3D
 var sfx_play := Callable()
+
+# Modo campaña sigilosa (Hitman). -1 = campo de tiro clásico.
+var mission_idx := -1
+var _is_mission := false
+var _mission_result: Dictionary = {}
 
 # Estado de la partida
 var _yaw := 0.0
@@ -102,6 +109,8 @@ var _feed_box: VBoxContainer
 var _medal: Label
 var _hearts: Array = []
 var _fire_btn: Button
+var _fire_left_btn: Button
+var _reload_btn: Button
 var _scope_btn: Button
 var _banner: Label
 var _hint: Label
@@ -118,15 +127,42 @@ var _progress_card: PanelContainer
 var _hearts_card: PanelContainer
 var _exit_btn: Button
 
+# HUD de misión sigilosa
+var _m_card: PanelContainer
+var _m_code: Label
+var _m_objective: Label
+var _m_timer: Label
+var _m_state: Label
+var _m_susp: SuspicionBar
+var _m_intel: PanelContainer
+var _m_intel_body: Label
+var _m_prompt: Label
+var _end_cap: Label
+var _end_stat_caps: Array = []
+var _end_next: Button
+var _end_tip: Label
+
+# HUD de misión sigilosa
+var _m_last_prompt_col := Color("fff3dc")
+var _extracted_qa := false
+var _qa_end_delay := 0.0
+
 
 func _ready() -> void:
 	art = ArtScript.new()
-	arena = ArenaScript.new()
+	if mission_idx >= 0:
+		_is_mission = true
+		arena = StealthScript.new()
+		arena.mission_idx = mission_idx
+	else:
+		arena = ArenaScript.new()
 	arena.name = "Arena"
 	add_child(arena)
 	arena.process_priority = 1
 	arena.bot_eliminated.connect(_on_bot_eliminated)
 	arena.bot_fired.connect(_on_bot_fired)
+	if _is_mission:
+		arena.mission_event.connect(_on_mission_event)
 	_build_hud()
 	reset_round()
 
@@ -178,6 +214,13 @@ func reset_round() -> void:
 		_joy_indicator.active = false
 		_joy_indicator.queue_redraw()
 	arena.reset_round()
+	_mission_result = {}
+	if _is_mission:
+		_time_left = float(arena.mission_time)
+		_yaw = float(arena.player_yaw)
+		_pitch = BASE_PITCH
+		if _hint:
+			_hint.text = "MOVER: IZQUIERDA / WASD   ·   APUNTAR: DERECHA   ·   LOS ARBUSTOS TE OCULTAN   ·   DISPARA SOLO CON VENTAJA"
 	if _scope_rect:
 		_scope_rect.visible = false
 		_scope_rect.modulate.a = 0.0
@@ -186,11 +229,34 @@ func reset_round() -> void:
 	_restyle_round(_scope_btn, ArtScript.TEAL, 92)
 	if _fire_btn:
 		_fire_btn.disabled = false
+	if _fire_left_btn:
+		_fire_left_btn.disabled = false
+	if _reload_btn:
+		_reload_btn.disabled = false
+		_reload_btn.text = "RECARGA"
+	# HUD clásico vs HUD de misión
+	if _progress_card:
+		_progress_card.visible = not _is_mission
+	if _m_card:
+		_m_card.visible = _is_mission
+	if _m_intel:
+		_m_intel.visible = _is_mission
+	if _m_prompt:
+		_m_prompt.visible = false
+	if _feed_box:
+		_feed_box.offset_top = 122.0 if _is_mission else 88.0
+		_feed_box.offset_bottom = 300.0 if _is_mission else 250.0
 	_update_hud()
+	if _is_mission:
+		_update_mission_hud()
 	_apply_cam()
 	if not _qa_mode:
 		_play_sfx("start", -6.0)
-		_show_banner("¡A POR ELLOS!", ArtScript.MUSTARD)
+		if _is_mission:
+			var minfo: Dictionary = arena.mission_info()
+			_show_banner("%s  ·  %s" % [str(minfo.code), str(minfo.title)], ArtScript.MUSTARD)
+		else:
+			_show_banner("¡A POR ELLOS!", ArtScript.MUSTARD)
 		if not _hint_shown and _hint:
 			_hint_shown = true
 			var tw := create_tween()
@@ -211,6 +277,10 @@ func _finish(win: bool, reason: String = "", immediate: bool = false) -> void:
 	arena.bots_enabled = false
 	if _fire_btn:
 		_fire_btn.disabled = true
+	if _fire_left_btn:
+		_fire_left_btn.disabled = true
+	if _reload_btn:
+		_reload_btn.disabled = true
 	if immediate:
 		_show_end()
 	else:
@@ -222,16 +292,68 @@ func _finish(win: bool, reason: String = "", immediate: bool = false) -> void:
 func _show_end() -> void:
 	_end_pending = false
 	_end_again.disabled = false
-	_end_title.text = "¡VICTORIA!" if _end_win else "DERROTA"
-	_end_title.add_theme_color_override("font_color", ArtScript.TEAL_DARK if _end_win else ArtScript.RED)
-	if _end_win:
-		_end_sub.text = "¡Campo despejado! Eres el mejor francotirador de cartón."
-	else:
-		_end_sub.text = _end_reason if _end_reason != "" else "Vuelve a intentarlo."
-	_end_bajas.text = "%d / %d" % [_kills, TARGET_KILLS]
-	_end_puntos.text = "%04d" % _score
 	var acc: int = int(round(100.0 * float(_hits) / float(max(_shots, 1))))
-	_end_precision.text = "%d%%" % acc
+	if _is_mission:
+		var res: Dictionary = arena.mission_result()
+		_mission_result = res
+		var win: bool = bool(res.win)
+		var rating: String = str(res.rating)
+		_end_cap.text = "%s  ·  %s" % [str(res.code), str(res.title)]
+		_end_title.add_theme_font_size_override("font_size", 56)
+		_end_sub.add_theme_font_size_override("font_size", 19)
+		if not _end_stat_caps.is_empty():
+			_end_stat_caps[0].text = "OBJETIVO"
+			_end_stat_caps[1].text = "PUNTOS"
+			_end_stat_caps[2].text = "PRECISIÓN"
+		if win:
+			_end_title.text = rating
+			var col: Color = ArtScript.TEAL_DARK
+			if rating == "ASESINO SILENCIOSO":
+				col = Color("9a6400")
+			elif rating == "BRUTO":
+				col = Color("8a4a1c")
+			_end_title.add_theme_color_override("font_color", col)
+			_end_sub.text = str(res.sub)
+			var extras: Array = []
+			if int(res.bonus_alarm) > 0:
+				extras.append("SIN ALARMA +%d" % int(res.bonus_alarm))
+			if int(res.bonus_clean) > 0:
+				extras.append("SIN CUERPOS +%d" % int(res.bonus_clean))
+			if int(res.bonus_coll) > 0:
+				extras.append("SIN BAJAS +%d" % int(res.bonus_coll))
+			if int(res.bonus_time) > 0:
+				extras.append("TIEMPO +%d" % int(res.bonus_time))
+			if not extras.is_empty():
+				_end_sub.text += "\n" + "  ·  ".join(extras)
+			if _end_tip:
+				_end_tip.text = "ASESINO SILENCIOSO: SIN ALARMA, SIN BAJAS Y SIN CUERPOS DESCUBIERTOS"
+		else:
+			_end_title.text = "MISIÓN FALLIDA"
+			_end_title.add_theme_color_override("font_color", ArtScript.RED)
+			_end_sub.text = _end_reason if _end_reason != "" else "Vuelve a intentarlo, agente."
+			if _end_tip:
+				_end_tip.text = "CONSEJO: OBSERVA LA RONDA, ESPERA EL MOMENTO Y HUYE SIN ALARMA"
+		_end_bajas.text = "%d / 1" % int(res.objective)
+		_end_puntos.text = "%04d" % int(res.score)
+		_end_precision.text = "%d%%" % acc
+		if _end_next:
+			_end_next.visible = win and int(res.mission_idx) < StealthScript.MISSIONS.size() - 1
+		_end_again.text = "REINTENTAR" if not win else "OTRA VEZ"
+		_end_again.custom_minimum_size = Vector2(210, 70)
+	else:
+		_end_title.add_theme_font_size_override("font_size", 78)
+		_end_sub.add_theme_font_size_override("font_size", 21)
+		_end_title.text = "¡VICTORIA!" if _end_win else "DERROTA"
+		_end_title.add_theme_color_override("font_color", ArtScript.TEAL_DARK if _end_win else ArtScript.RED)
+		if _end_win:
+			_end_sub.text = "¡Campo despejado! Eres el mejor francotirador de cartón."
+		else:
+			_end_sub.text = _end_reason if _end_reason != "" else "Vuelve a intentarlo."
+		_end_bajas.text = "%d / %d" % [_kills, TARGET_KILLS]
+		_end_puntos.text = "%04d" % _score
+		_end_precision.text = "%d%%" % acc
+		if _end_next:
+			_end_next.visible = false
 	_end_root.visible = true
 	_end_root.modulate.a = 0.0
 	_end_card.scale = Vector2(0.86, 0.86)
@@ -240,6 +362,8 @@ func _show_end() -> void:
 	tw.tween_property(_end_card, "scale", Vector2.ONE, 0.26).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	if not _qa_mode:
 		_play_sfx("start" if _end_win else "end", -3.0)
+	if _qa_mode and _is_mission:
+		print("QA mission: win=%s rating=%s score=%d objetivo=%d alarma=%s colaterales=%d cuerpos=%d" % [str(_end_win), str(_mission_result.get("rating", "")), int(_mission_result.get("score", 0)), int(_mission_result.get("objective", 0)), str(_mission_result.get("alarm", false)), int(_mission_result.get("collateral", 0)), int(_mission_result.get("bodies_found", 0))])
 	if _qa_live:
 		print("QA live: fin win=%s motivo=%s bajas=%d puntos=%d tiros=%d aciertos=%d vida=%d tiempo_restante=%.1f" % [str(_end_win), _end_reason, _kills, _score, _shots, _hits, _hp, _time_left])
 		_qa_end_wait = 0.8
@@ -394,25 +518,50 @@ func _try_shoot() -> void:
 	if bool(res.hit):
 		var pts: int = int(res.points)
 		_hits += 1
-		_kills += 1
-		_score += pts
 		_hitmarker_t = 0.0
 		_hitmarker_head = bool(res.headshot)
 		_play_sfx("headshot" if bool(res.headshot) else "hit", -3.0)
-		_on_kill_fx(pts, bool(res.headshot), str(res.get("name", "BOT")))
-		_update_hud()
-		# La dificultad sube poco a poco
-		arena.max_active = 2 if _kills < 2 else 3
-		arena.spawn_delay = clampf(0.95 - 0.06 * float(_kills), 0.55, 1.0)
-		arena.roam_time = clampf(6.2 - 0.3 * float(_kills), 4.2, 6.2)
-		arena.bot_hit_chance = clampf(0.26 + 0.02 * float(_kills), 0.26, 0.40)
-		arena.bot_first_shot = clampf(1.55 - 0.06 * float(_kills), 1.15, 1.55)
-		if _kills >= TARGET_KILLS:
-			_finish(true)
+		if _is_mission:
+			var rkind: String = str(res.get("kind", ""))
+			var rname: String = str(res.get("name", "OBJETIVO"))
+			_score += pts
+			if rkind == "target":
+				_add_feed("TÚ  ▸  %s   +%d%s" % [rname, pts, "  ★" if bool(res.headshot) else ""], bool(res.headshot))
+				if rname == "LA VALIJA":
+					_show_medal("VALIJA DESTRUIDA  ·  +%d" % pts, true)
+				else:
+					_show_medal("OBJETIVO %s  ·  +%d" % ["A LA CABEZA" if bool(res.headshot) else "ELIMINADO", pts], true)
+			else:
+				_add_feed("TÚ  ▸  %s   BAJA COLATERAL" % rname, false)
+				_show_medal("BAJA COLATERAL  ·  LA VALORACIÓN BAJA", false)
+			_update_hud()
+			_update_mission_hud()
+		else:
+			_kills += 1
+			_score += pts
+			_on_kill_fx(pts, bool(res.headshot), str(res.get("name", "BOT")))
+			_update_hud()
+			# La dificultad sube poco a poco
+			arena.max_active = 2 if _kills < 2 else 3
+			arena.spawn_delay = clampf(0.95 - 0.06 * float(_kills), 0.55, 1.0)
+			arena.roam_time = clampf(6.2 - 0.3 * float(_kills), 4.2, 6.2)
+			arena.bot_hit_chance = clampf(0.26 + 0.02 * float(_kills), 0.26, 0.40)
+			arena.bot_first_shot = clampf(1.55 - 0.06 * float(_kills), 1.15, 1.55)
+			if _kills >= TARGET_KILLS:
+				_finish(true)
 	else:
 		_update_hud()
 	if _ammo <= 0 and not _ended:
 		_reload_wait = 0.26
+
+
+func _on_reload_pressed() -> void:
+	if _ended or _reloading > 0.0 or _reload_wait > 0.0:
+		return
+	if _ammo >= MAG_SIZE:
+		_play_sfx("click", -10.0)
+		return
+	_start_reload()
 
 
 func _start_reload() -> void:
@@ -443,7 +592,29 @@ func _on_bot_fired(hit: bool, _origin: Vector3) -> void:
 	_play_sfx("hit", -4.0)
 	_update_hud()
 	if _hp <= 0:
-		_finish(false, "Te alcanzaron demasiadas veces.")
+		_finish(false, "Los guardias te abatieron." if _is_mission else "Te alcanzaron demasiadas veces.")
+
+
+func _on_mission_event(kind: String, text: String) -> void:
+	if not _is_mission:
+		return
+	if _qa_mode:
+		print("QA event: %s | %s" % [kind, text])
+	match kind:
+		"objective":
+			_show_banner("¡OBJETIVO CUMPLIDO!", ArtScript.MUSTARD)
+			_add_feed(text, true)
+			_update_mission_hud()
+		"extracted":
+			_play_sfx("start", -4.0)
+			_finish(true, "")
+		"alarm":
+			_show_banner("¡ALARMA!", ArtScript.RED)
+			_add_feed(text, false)
+			_update_mission_hud()
+		"collateral", "body", "hide", "info":
+			_add_feed(text, kind == "hide")
+			_update_mission_hud()
 
 
 func _damage_flash() -> void:
@@ -482,9 +653,13 @@ func _process(delta: float) -> void:
 				_reloading = 0.0
 				_ammo = MAG_SIZE
 				_update_hud()
+		if _is_mission:
+			_time_left = float(arena.mission_time)
 		_update_time_hud()
+		if _is_mission:
+			_update_mission_hud()
 		if _time_left <= 0.0:
-			_finish(false, "Se acabó el tiempo.")
+			_finish(false, "Se agotó el tiempo." if _is_mission else "Se acabó el tiempo.")
 		# Regeneracion lenta de vida si no te han dado en un rato
 		if _hp < MAX_HP:
 			_regen_t += delta
@@ -502,6 +677,11 @@ func _process(delta: float) -> void:
 		_end_delay -= delta
 		if _end_delay <= 0.0:
 			_show_end()
+	if _extracted_qa:
+		_qa_end_delay -= delta
+		if _qa_end_delay <= 0.0:
+			_extracted_qa = false
+			_finish(true, "")
 
 	if _qa_live and _qa_auto and _round_active and not _ended:
 		_qa_autopilot(delta)
@@ -568,7 +748,7 @@ func _update_move(delta: float) -> void:
 		var dir: Vector2 = right * mv.x - fwd * mv.y
 		if dir.length() > 0.001:
 			var next: Vector3 = arena.player_pos + Vector3(dir.x, 0.0, dir.y).normalized() * speed * minf(amt, 1.0) * delta
-			arena.player_pos = arena.resolve_position(next, ArenaScript.PLAYER_RADIUS)
+			arena.player_pos = arena.resolve_position(next, arena.player_radius())
 			arena.player_moving = amt
 		else:
 			arena.player_moving = 0.0
@@ -582,12 +762,12 @@ func _update_move(delta: float) -> void:
 			want_crouch = _crouch
 		_crouch = move_toward(_crouch, want_crouch, delta * 4.8)
 		arena.player_crouch = _crouch
-		arena.player_eye_height = lerpf(ArenaScript.EYE_HEIGHT, ArenaScript.CROUCH_EYE, _crouch)
+		arena.player_eye_height = lerpf(arena.eye_height(), arena.crouch_height(), _crouch)
 		arena.set_crouch(_crouch)
 		var lean: Vector2 = cov.lean
 		if lean.length() > 0.001 and _crouch > 0.15:
 			var shifted: Vector3 = arena.player_pos + Vector3(lean.x, 0.0, lean.y)
-			arena.player_pos = arena.resolve_position(shifted, ArenaScript.PLAYER_RADIUS)
+			arena.player_pos = arena.resolve_position(shifted, arena.player_radius())
 	# Balanceo de cabeza y arma al caminar
 	var target_bob: float = amt * (1.0 - 0.8 * _scope_amt)
 	if target_bob > 0.02:
@@ -800,11 +980,23 @@ func _build_hud() -> void:
 	_fire_btn.pressed.connect(_try_shoot)
 	_root.add_child(_fire_btn)
 
+	_fire_left_btn = art.round_button("DISPARAR", ArtScript.RED, 132, 21, Color("fff3dc"))
+	_fire_left_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_place(_fire_left_btn, 0.0, 1.0, 0.0, 1.0, 34.0, -160.0, 166.0, -28.0)
+	_fire_left_btn.pressed.connect(_try_shoot)
+	_root.add_child(_fire_left_btn)
+
 	_scope_btn = art.round_button("MIRA", ArtScript.TEAL, 92, 20, Color("fff3dc"))
 	_scope_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_place(_scope_btn, 1.0, 1.0, 1.0, 1.0, -280.0, -140.0, -188.0, -48.0)
 	_scope_btn.pressed.connect(_toggle_scope)
 	_root.add_child(_scope_btn)
+
+	_reload_btn = art.round_button("RECARGA", ArtScript.MUSTARD, 92, 16, Color("fff3dc"))
+	_reload_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_place(_reload_btn, 1.0, 1.0, 1.0, 1.0, -386.0, -144.0, -294.0, -52.0)
+	_reload_btn.pressed.connect(_on_reload_pressed)
+	_root.add_child(_reload_btn)
 
 	_ammo_chip = PanelContainer.new()
 	_ammo_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -825,12 +1017,12 @@ func _build_hud() -> void:
 	acol.add_child(_ammo_label)
 
 	# --- Ayuda abajo a la izquierda ---
-	_hint = art.label("IZQUIERDA: MOVER  ·  DERECHA: APUNTAR  ·  JUNTO A COBERTURAS TE AGACHAS SOLO", 15, Color("fff3dc"), "ui", 9, ArtScript.INK, Color(0, 0, 0, 0.25), Vector2(0, 2))
+	_hint = art.label("IZQUIERDA: MOVER  ·  DERECHA: APUNTAR  ·  JUNTO A COBERTURAS TE AGACHAS SOLO", 13, Color("fff3dc"), "ui", 8, ArtScript.INK, Color(0, 0, 0, 0.25), Vector2(0, 2))
 	_hint.add_theme_font_override("font", art.spaced_font("ui", 1))
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_place(_hint, 0.0, 1.0, 0.0, 1.0, 30.0, -62.0, 690.0, -26.0)
+	_place(_hint, 0.0, 1.0, 0.0, 1.0, 178.0, -50.0, 1120.0, -16.0)
 	_root.add_child(_hint)
 
 	# --- Feed de bajas (estilo Call of Duty) ---
@@ -851,10 +1043,140 @@ func _build_hud() -> void:
 	_medal.modulate.a = 0.0
 	_root.add_child(_medal)
 
+	_build_mission_hud()
 	_build_end_panel()
 
 
-func _stat_col(parent: HBoxContainer, caption: String, value: String, size: int) -> Label:
+func _build_mission_hud() -> void:
+	# Tarjeta central de misión: expediente, objetivo, reloj, estado y detección.
+	_m_card = PanelContainer.new()
+	_m_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_m_card.add_theme_stylebox_override("panel", _card_style(Color("fff3dc"), 4, 18, 20.0, 8.0))
+	_place(_m_card, 0.5, 0.0, 0.5, 0.0, -305.0, 12.0, 305.0, 112.0)
+	_m_card.visible = false
+	_root.add_child(_m_card)
+	var mcol := VBoxContainer.new()
+	mcol.add_theme_constant_override("separation", 2)
+	mcol.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_m_card.add_child(mcol)
+	var mrow1 := HBoxContainer.new()
+	mrow1.add_theme_constant_override("separation", 8)
+	mrow1.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mcol.add_child(mrow1)
+	_m_code = art.label("EXPEDIENTE 01 · EL BARÓN", 14, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.78), "ui")
+	_m_code.add_theme_font_override("font", art.spaced_font("ui", 2))
+	_m_code.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_m_code.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	mrow1.add_child(_m_code)
+	_m_state = art.label("EN CALMA", 14, ArtScript.INK, "ui")
+	_m_state.add_theme_font_override("font", art.spaced_font("ui", 1))
+	_m_state.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_m_state.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_m_state.add_theme_stylebox_override("normal", _chip_style(Color("fff3dc"), 10, 10.0, 2.0))
+	mrow1.add_child(_m_state)
+	var mrow2 := HBoxContainer.new()
+	mrow2.add_theme_constant_override("separation", 10)
+	mrow2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mcol.add_child(mrow2)
+	_m_objective = art.label("ELIMINA AL OBJETIVO", 24, ArtScript.INK, "display")
+	_m_objective.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_m_objective.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	mrow2.add_child(_m_objective)
+	_m_timer = art.label("06:00", 26, ArtScript.INK, "display")
+	_m_timer.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	mrow2.add_child(_m_timer)
+	_m_susp = SuspicionBar.new()
+	_m_susp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_m_susp.custom_minimum_size = Vector2(0, 16)
+	_m_susp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mcol.add_child(_m_susp)
+
+	# Informe de inteligencia (izquierda)
+	_m_intel = PanelContainer.new()
+	_m_intel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_m_intel.add_theme_stylebox_override("panel", _card_style(Color("fff3dc"), 3, 14, 12.0, 7.0))
+	_place(_m_intel, 0.0, 0.0, 0.0, 0.0, 26.0, 78.0, 332.0, 190.0)
+	_m_intel.visible = false
+	_root.add_child(_m_intel)
+	var icol := VBoxContainer.new()
+	icol.add_theme_constant_override("separation", 3)
+	icol.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_m_intel.add_child(icol)
+	var icap: Label = art.label("INFORME DEL OBJETIVO", 12, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.72), "ui")
+	icap.add_theme_font_override("font", art.spaced_font("ui", 2))
+	icol.add_child(icap)
+	_m_intel_body = art.label("", 14, ArtScript.INK_SOFT, "ui")
+	_m_intel_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_m_intel_body.custom_minimum_size = Vector2(270, 0)
+	icol.add_child(_m_intel_body)
+
+	# Aviso dinámico inferior (OCULTO / ESCAPA / ALARMA)
+	_m_prompt = art.label("", 28, Color("fff3dc"), "display", 16, ArtScript.INK, Color(0.05, 0.03, 0.01, 0.35), Vector2(0, 4))
+	_m_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_m_prompt.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_m_prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(_m_prompt, 0.5, 0.82, 0.5, 0.82, -440.0, -30.0, 440.0, 30.0)
+	_m_prompt.visible = false
+	_root.add_child(_m_prompt)
+
+
+func _update_mission_hud() -> void:
+	if not _is_mission or _m_card == null or arena == null:
+		return
+	if not _m_card.visible:
+		_m_card.visible = true
+		if _m_intel:
+			_m_intel.visible = true
+	var info: Dictionary = arena.mission_info()
+	_m_code.text = "%s  ·  %s" % [str(info.code), str(info.title)]
+	_m_objective.text = str(arena.objective_text())
+	var sec: int = int(ceil(float(arena.mission_time)))
+	_m_timer.text = "%02d:%02d" % [sec / 60, sec % 60]
+	_m_timer.add_theme_color_override("font_color", ArtScript.RED if sec <= 30 else ArtScript.INK)
+	var st: String = str(arena.guard_state_text())
+	_m_state.text = st
+	var sbg: Color = Color("fff3dc")
+	if st == "OCULTO":
+		sbg = Color("bfe8c2")
+	elif st == "ALERTA":
+		sbg = Color("f4a28f")
+	elif st == "SOSPECHA":
+		sbg = Color("ffe08a")
+	_m_state.add_theme_stylebox_override("normal", _chip_style(sbg, 10, 10.0, 2.0))
+	_m_susp.value = float(arena.best_suspicion())
+	_m_susp.hidden_flag = bool(arena.hidden)
+	_m_susp.alarm = bool(arena.alarm)
+	_m_susp.queue_redraw()
+	if _m_intel_body:
+		_m_intel_body.text = str(info.intel)
+	var prompt := ""
+	var pcol: Color = Color("fff3dc")
+	if bool(arena.hidden):
+		prompt = "OCULTO · LOS GUARDIAS NO TE VEN"
+		pcol = Color("b9f5c4")
+	elif bool(arena.target_done) and bool(arena.near_extract):
+		prompt = "EXTRACCIÓN EN CURSO"
+		pcol = Color("b9f5c4")
+	elif bool(arena.target_done):
+		prompt = "OBJETIVO CUMPLIDO · ESCAPA A LA FURGONETA DEL OESTE"
+		pcol = Color("ffd257")
+	elif bool(arena.alarm):
+		prompt = "¡ALARMA! " + str(arena.alarm_text)
+		pcol = Color("ff9a86")
+	elif float(arena.best_suspicion()) > 0.35:
+		prompt = "TE ESTÁN MIRANDO · ROMPE LA LÍNEA DE VISIÓN"
+		pcol = Color("ffd257")
+	if prompt == "":
+		if _m_prompt:
+			_m_prompt.visible = false
+	else:
+		if _m_prompt:
+			_m_prompt.visible = true
+			_m_prompt.text = prompt
+			_m_prompt.add_theme_color_override("font_color", pcol)
+
+
+func _stat_col(parent: HBoxContainer, caption: String, value: String, size: int, caps_out: Array = []) -> Label:
 	var col := VBoxContainer.new()
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.add_theme_constant_override("separation", -4)
@@ -864,6 +1186,7 @@ func _stat_col(parent: HBoxContainer, caption: String, value: String, size: int)
 	cap.add_theme_font_override("font", art.spaced_font("ui", 2))
 	cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(cap)
+	caps_out.append(cap)
 	var val: Label = art.label(value, size, ArtScript.INK, "display")
 	val.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(val)
@@ -936,10 +1259,10 @@ func _build_end_panel() -> void:
 	col.add_theme_constant_override("separation", 6)
 	_end_card.add_child(col)
 
-	var cap: Label = art.label("1 JUGADOR  ·  CAMPO DE TIRO", 15, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.72), "ui")
-	cap.add_theme_font_override("font", art.spaced_font("ui", 2))
-	cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(cap)
+	_end_cap = art.label("1 JUGADOR  ·  CAMPO DE TIRO", 15, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.72), "ui")
+	_end_cap.add_theme_font_override("font", art.spaced_font("ui", 2))
+	_end_cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(_end_cap)
 
 	_end_title = art.label("¡VICTORIA!", 78, ArtScript.TEAL_DARK, "display", 14, ArtScript.INK, Color(0.05, 0.03, 0.01, 0.28), Vector2(0, 4))
 	_end_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -962,11 +1285,12 @@ func _build_end_panel() -> void:
 	var srow := HBoxContainer.new()
 	srow.add_theme_constant_override("separation", 10)
 	stats_card.add_child(srow)
-	_end_bajas = _stat_col(srow, "BAJAS", "0 / 6", 40)
+	_end_stat_caps.clear()
+	_end_bajas = _stat_col(srow, "BAJAS", "0 / 6", 40, _end_stat_caps)
 	_col_sep(srow)
-	_end_puntos = _stat_col(srow, "PUNTOS", "0000", 40)
+	_end_puntos = _stat_col(srow, "PUNTOS", "0000", 40, _end_stat_caps)
 	_col_sep(srow)
-	_end_precision = _stat_col(srow, "PRECISIÓN", "0%", 40)
+	_end_precision = _stat_col(srow, "PRECISIÓN", "0%", 40, _end_stat_caps)
 
 	var spacer2 := Control.new()
 	spacer2.custom_minimum_size = Vector2(0, 8)
@@ -976,25 +1300,38 @@ func _build_end_panel() -> void:
 	brow.alignment = BoxContainer.ALIGNMENT_CENTER
 	brow.add_theme_constant_override("separation", 18)
 	col.add_child(brow)
-	_end_again = art.button("OTRA VEZ", ArtScript.RED, Color("fff3dc"), 36, "display", Vector2(270, 76))
+	_end_again = art.button("OTRA VEZ", ArtScript.RED, Color("fff3dc"), 34, "display", Vector2(240, 74))
 	_end_again.pressed.connect(_on_again_pressed)
 	brow.add_child(_end_again)
-	_end_menu = art.button("MENÚ", ArtScript.TEAL, Color("fff3dc"), 36, "display", Vector2(230, 76))
+	_end_next = art.button("SIGUIENTE", ArtScript.MUSTARD, ArtScript.INK, 34, "display", Vector2(230, 74))
+	_end_next.add_theme_constant_override("outline_size", 0)
+	_end_next.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
+	_end_next.visible = false
+	_end_next.pressed.connect(_on_next_pressed)
+	brow.add_child(_end_next)
+	_end_menu = art.button("MENÚ", ArtScript.TEAL, Color("fff3dc"), 34, "display", Vector2(190, 74))
 	_end_menu.pressed.connect(_on_exit_pressed)
 	brow.add_child(_end_menu)
 
 	var spacer3 := Control.new()
 	spacer3.custom_minimum_size = Vector2(0, 2)
 	col.add_child(spacer3)
-	var tip: Label = art.label("CONSEJO: APUNTA A LA CABEZA PARA +150", 14, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.62), "ui")
-	tip.add_theme_font_override("font", art.spaced_font("ui", 1))
-	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(tip)
+	_end_tip = art.label("CONSEJO: APUNTA A LA CABEZA PARA +150", 13, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.62), "ui")
+	_end_tip.add_theme_font_override("font", art.spaced_font("ui", 1))
+	_end_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_end_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	col.add_child(_end_tip)
 
 
 func _on_again_pressed() -> void:
 	_play_sfx("click", -6.0)
 	reset_round()
+
+
+func _on_next_pressed() -> void:
+	_play_sfx("click", -6.0)
+	if _is_mission:
+		emit_signal("next_mission_requested", mission_idx + 1)
 
 
 func _update_hud() -> void:
@@ -1004,6 +1341,9 @@ func _update_hud() -> void:
 		_score_label.text = "%04d" % _score
 	if _ammo_label:
 		_ammo_label.add_theme_font_override("font", art.font("display") if _reloading <= 0.0 else art.spaced_font("ui", 1))
+		if _reload_btn:
+			_reload_btn.text = "..." if _reloading > 0.0 else "RECARGA"
+			_reload_btn.disabled = _reloading > 0.0 or _ended
 		if _reloading > 0.0:
 			_ammo_label.text = "RECARGANDO…"
 			_ammo_label.add_theme_font_size_override("font_size", 17)
@@ -1129,6 +1469,37 @@ func qa_prepare(kind: String) -> void:
 	_ammo = MAG_SIZE
 	if _banner:
 		_banner.visible = false
+	if kind.begins_with("stealth"):
+		arena.qa_setup("stealth" if kind == "stealth_up" else kind)
+		if kind == "stealth_live":
+			arena.qa_freeze = false
+			arena.bots_enabled = true
+			arena.qa_debug = true
+			arena.player_pos = Vector3(2.5, 0.0, 9.0)
+			arena.player_yaw = 0.0
+			_qa_live = true
+		elif kind == "stealth_extract_live":
+			arena.qa_freeze = false
+			arena.bots_enabled = true
+		_yaw = float(arena.player_yaw)
+		_pitch = PITCH_MAX if kind == "stealth_up" else BASE_PITCH
+		_apply_cam()
+		var qt: Vector3 = arena.qa_aim_target
+		if qt != Vector3.INF:
+			_aim_at(qt)
+		if kind == "stealth_end":
+			_extracted_qa = true
+			_shots = 4
+			_hits = 1
+			_qa_end_delay = 0.35
+		if _m_card:
+			_m_card.visible = true
+		if _m_intel:
+			_m_intel.visible = true
+		if _progress_card:
+			_progress_card.visible = false
+		_update_mission_hud()
+		return
 	if kind == "livelose":
 		_qa_live = true
 		_qa_auto = false
@@ -1184,6 +1555,9 @@ func qa_prepare(kind: String) -> void:
 			_apply_cam()
 		"down":
 			_pitch = PITCH_MIN
+			_apply_cam()
+		"up":
+			_pitch = PITCH_MAX
 			_apply_cam()
 		"novm":
 			arena.set_viewmodel_visible(false)
@@ -1274,7 +1648,7 @@ func _aim_at_bot(b: Dictionary, head: bool) -> void:
 		return
 	var node: Node3D = b.node
 	var target: Node3D = b.target
-	var s: float = ArenaScript.BOT_SCALE
+	var s: float = arena.bot_scale()
 	var y: float = node.position.y + target.position.y + (1.67 if head else 1.13) * s
 	_aim_at(Vector3(node.position.x, y, node.position.z))
 
@@ -1396,3 +1770,50 @@ class HeartIcon extends Control:
 			]), pc)
 		if full:
 			draw_circle(Vector2(c.x - r * 1.1, c.y - r * 0.4), r * 0.28, Color(1, 1, 1, 0.42))
+
+
+class SuspicionBar extends Control:
+	var value := 0.0
+	var hidden_flag := false
+	var alarm := false
+	var _t := 0.0
+
+	func _process(delta: float) -> void:
+		_t += delta
+		if visible:
+			queue_redraw()
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		var r := h * 0.5
+		var ink := Color("2a180e")
+		# Fondo
+		var bg := Color("fff3dc")
+		if hidden_flag:
+			bg = Color("bfe8c2")
+		draw_style_box_simple(Rect2(0, 0, w, h), bg, ink, 2.5, r)
+		# Relleno
+		var v: float = clampf(value, 0.0, 1.0)
+		if v > 0.01:
+			var col := Color("e0a83a")
+			if alarm:
+				col = Color("d54a2c").lerp(Color("ff7a5c"), 0.5 + 0.5 * sin(_t * 9.0))
+			elif v > 0.75:
+				col = Color("d54a2c")
+			elif v > 0.4:
+				col = Color("e08a2c")
+			var fw: float = maxf(h - 5.0, (w - 5.0) * v)
+			draw_style_box_simple(Rect2(2.5, 2.5, fw, h - 5.0), col, Color(0, 0, 0, 0), 0.0, maxf(r - 2.5, 1.0))
+
+	func draw_style_box_simple(rect: Rect2, fill: Color, border: Color, bw: float, rad: float) -> void:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = fill
+		sb.corner_radius_top_left = int(rad)
+		sb.corner_radius_top_right = int(rad)
+		sb.corner_radius_bottom_left = int(rad)
+		sb.corner_radius_bottom_right = int(rad)
+		if bw > 0.0:
+			sb.border_color = border
+			sb.set_border_width_all(int(ceil(bw)))
+		draw_style_box(sb, rect)

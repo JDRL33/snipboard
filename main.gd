@@ -6,6 +6,7 @@ extends Node3D
 const ArtScript = preload("res://art.gd")
 const DioramaScript = preload("res://diorama.gd")
 const GameScript = preload("res://game.gd")
+const StealthScript = preload("res://stealth.gd")
 
 const SFX := {
 	"shot": "res://assets/sfx/shot.wav",
@@ -65,6 +66,13 @@ var _qa_toast := -1
 var _qa_game := ""
 var _qa_fire := false
 var _qa_click_play := false
+var _qa_mission := 0
+var _qa_missions := false
+var _qa_next := false
+var _qa_next_done := false
+var _qa_next_frame := 0
+var _missions_root: Control
+var _missions_anim: Tween
 var _qa_done := false
 var _qa_fired := false
 var _frame := 0
@@ -112,6 +120,15 @@ func _parse_args() -> void:
 			_qa_mode = true
 		elif arg == "--qa-click-play":
 			_qa_click_play = true
+			_qa_mode = true
+		elif arg.begins_with("--qa-mission="):
+			_qa_mission = int(arg.trim_prefix("--qa-mission="))
+			_qa_mode = true
+		elif arg == "--qa-missions":
+			_qa_missions = true
+			_qa_mode = true
+		elif arg == "--qa-next":
+			_qa_next = true
 			_qa_mode = true
 
 
@@ -203,8 +220,10 @@ func _process(delta: float) -> void:
 
 	# Pruebas automaticas
 	_frame += 1
+	if _qa_mode and _qa_missions and _frame == 8:
+		_show_missions(true)
 	if _qa_mode and _qa_game != "" and _frame == 10:
-		_start_game()
+		_start_game(_qa_mission if _qa_game.begins_with("stealth") else -1)
 		_game.qa_prepare(_qa_game)
 	if _qa_fire and _game != null and not _qa_fired and _frame == 14:
 		_qa_fired = true
@@ -272,6 +291,12 @@ func _process(delta: float) -> void:
 			evm.position = Vector2(289.0, 456.0)
 			evm.global_position = evm.position
 			get_viewport().push_input(evm)
+	if _qa_next and not _qa_next_done and _game != null and _game._is_mission and _game._ended:
+		_qa_next_frame += 1
+		if _qa_next_frame >= 8:
+			_qa_next_done = true
+			_game._on_next_pressed()
+			print("QA next: mission=%d" % int(_game.mission_idx))
 	if _qa_mode and not _qa_done and _frame == 10:
 		_qa_done = true
 		if _qa_toast >= 0:
@@ -312,6 +337,7 @@ func _build_ui() -> void:
 	_build_chips(root)
 	_build_score(root)
 	_build_toast(root)
+	_build_missions_overlay(root)
 
 
 func _build_panel(root: Control) -> void:
@@ -393,15 +419,22 @@ func _build_panel(root: Control) -> void:
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel.add_child(box)
 
-	var b_play: Button = _menu_button("JUGAR", "1 JUGADOR", ArtScript.RED, Color("fff3dc"), 84, 42, false)
-	b_play.pressed.connect(_on_menu_pressed.bind(0))
+	var b_missions: Button = _menu_button("MISIONES SIGILOSAS", "3 EXPEDIENTES", ArtScript.RED, Color("fff3dc"), 82, 36, false)
+	b_missions.pressed.connect(_on_menu_pressed.bind(0))
+	box.add_child(b_missions)
+	var b_play: Button = _menu_button("1 JUGADOR", "CAMPO DE TIRO", ArtScript.TEAL, Color("fff3dc"), 66, 32, false)
+	b_play.pressed.connect(_on_menu_pressed.bind(1))
 	box.add_child(b_play)
-	var b_duel: Button = _menu_button("DUELO LAN", "1 VS 1", ArtScript.TEAL, Color("fff3dc"), 72, 38, false)
-	b_duel.pressed.connect(_on_menu_pressed.bind(1))
-	box.add_child(b_duel)
-	var b_ffa: Button = _menu_button("FFA LAN", "4 JUGADORES", ArtScript.MUSTARD, ArtScript.INK, 72, 38, true)
-	b_ffa.pressed.connect(_on_menu_pressed.bind(2))
-	box.add_child(b_ffa)
+	var lan_row := HBoxContainer.new()
+	lan_row.add_theme_constant_override("separation", 10)
+	lan_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(lan_row)
+	var b_duel: Button = _menu_button("DUELO LAN", "", ArtScript.MUSTARD, ArtScript.INK, 64, 26, true, 228.0)
+	b_duel.pressed.connect(_on_menu_pressed.bind(2))
+	lan_row.add_child(b_duel)
+	var b_ffa: Button = _menu_button("FFA LAN", "", Color("3f8a86"), ArtScript.INK, 64, 26, true, 228.0)
+	b_ffa.pressed.connect(_on_menu_pressed.bind(3))
+	lan_row.add_child(b_ffa)
 
 	# Pie del panel
 	var foot := HBoxContainer.new()
@@ -409,7 +442,7 @@ func _build_panel(root: Control) -> void:
 	foot.size = Vector2(462, 20)
 	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel.add_child(foot)
-	var foot_l: Label = art.label("v0.7  ·  WEB", 14, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.66))
+	var foot_l: Label = art.label("v0.8  ·  WEB", 14, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.66))
 	foot_l.add_theme_font_override("font", art.spaced_font("ui", 2))
 	foot_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	foot.add_child(foot_l)
@@ -419,20 +452,22 @@ func _build_panel(root: Control) -> void:
 	foot.add_child(foot_r)
 
 
-func _menu_button(title: String, caption: String, bg: Color, fg: Color, height: float, font_size: int, dark_text: bool) -> Button:
-	var b: Button = art.button(title, bg, fg, font_size, "display", Vector2(466, height))
-	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+func _menu_button(title: String, caption: String, bg: Color, fg: Color, height: float, font_size: int, dark_text: bool, width: float = 466.0) -> Button:
+	var b: Button = art.button(title, bg, fg, font_size, "display", Vector2(width, height))
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT if caption != "" else HORIZONTAL_ALIGNMENT_CENTER
 	b.mouse_default_cursor_shape = Control.CURSOR_ARROW
 	for slot in ["normal", "hover", "pressed", "disabled"]:
 		var sb: StyleBoxFlat = b.get_theme_stylebox(slot, "Button")
 		if sb:
-			sb.content_margin_left = 30.0
-			sb.content_margin_right = 30.0
+			sb.content_margin_left = 30.0 if caption != "" else 8.0
+			sb.content_margin_right = 30.0 if caption != "" else 8.0
 			sb.content_margin_top = 6.0
 			sb.content_margin_bottom = 10.0
 	if dark_text:
 		b.add_theme_constant_override("outline_size", 0)
 		b.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
+	if caption == "":
+		return b
 	var cap: Label = art.label(caption, 17, Color(fg.r, fg.g, fg.b, 0.86 if not dark_text else 0.78), "ui")
 	cap.add_theme_font_override("font", art.spaced_font("ui", 1))
 	cap.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -452,7 +487,7 @@ func _menu_button(title: String, caption: String, bg: Color, fg: Color, height: 
 	return b
 
 
-func _chip_box(bg: Color, radius: int = 14) -> StyleBoxFlat:
+func _chip_box(bg: Color, radius: int = 14, pad_x: float = 14.0, pad_y: float = 6.0) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
 	s.bg_color = bg
 	s.border_color = ArtScript.INK
@@ -461,10 +496,10 @@ func _chip_box(bg: Color, radius: int = 14) -> StyleBoxFlat:
 	s.shadow_color = Color(0.07, 0.04, 0.02, 0.32)
 	s.shadow_size = 4
 	s.shadow_offset = Vector2(0, 3)
-	s.content_margin_left = 14.0
-	s.content_margin_right = 14.0
-	s.content_margin_top = 6.0
-	s.content_margin_bottom = 8.0
+	s.content_margin_left = pad_x
+	s.content_margin_right = pad_x
+	s.content_margin_top = pad_y
+	s.content_margin_bottom = pad_y + 2.0
 	s.anti_aliasing = true
 	return s
 
@@ -642,39 +677,232 @@ func _build_toast(root: Control) -> void:
 func _on_menu_pressed(idx: int) -> void:
 	_play("click", -5.0)
 	if idx == 0:
-		_start_game()
+		if _toast:
+			_toast.visible = false
+		_show_missions(true)
 		return
-	_show_toast(idx)
+	if idx == 1:
+		_start_game(-1)
+		return
+	_show_toast(idx - 1)
 
 
 # ================================================================== PARTIDA (1 JUGADOR)
-func _start_game() -> void:
+func _start_game(mission_idx: int = -1) -> void:
 	if _game != null:
 		return
 	if _toast:
 		_toast.visible = false
+	_show_missions(false)
 	diorama.visible = false
 	diorama.set_process(false)
 	_ui_layer.visible = false
 	_game = GameScript.new()
 	_game.name = "Game"
+	_game.mission_idx = mission_idx
 	_game.sfx_play = Callable(self, "_play")
 	_game.exit_requested.connect(_exit_game)
+	_game.next_mission_requested.connect(_on_next_mission)
 	add_child(_game)
+
+
+func _on_next_mission(mission_idx: int) -> void:
+	if _game != null:
+		remove_child(_game)
+		_game.queue_free()
+		_game = null
+	_start_game(mission_idx)
 
 
 func _exit_game() -> void:
 	if _game != null:
+		remove_child(_game)
 		_game.queue_free()
 		_game = null
 	if _qa_done or _screenshot_path != "":
 		return
+	_show_missions(false)
 	diorama.visible = true
 	diorama.set_process(true)
 	if diorama.cam:
 		diorama.cam.make_current()
 	_ui_layer.visible = true
 	_play("click", -6.0)
+
+
+func _build_missions_overlay(root: Control) -> void:
+	_missions_root = Control.new()
+	_missions_root.name = "MissionsOverlay"
+	art.full_rect(_missions_root)
+	_missions_root.visible = false
+	root.add_child(_missions_root)
+
+	var dim := ColorRect.new()
+	dim.color = Color(0.1, 0.06, 0.03, 0.62)
+	art.full_rect(dim)
+	_missions_root.add_child(dim)
+
+	var panel := PanelContainer.new()
+	var psb: StyleBoxFlat = art.panel_style(Color("fff3dc"), ArtScript.INK, 5, 26, true, 9, Vector2(0, 7))
+	psb.content_margin_left = 26.0
+	psb.content_margin_right = 26.0
+	psb.content_margin_top = 18.0
+	psb.content_margin_bottom = 16.0
+	panel.add_theme_stylebox_override("panel", psb)
+	panel.anchor_left = 0.5
+	panel.anchor_top = 0.5
+	panel.anchor_right = 0.5
+	panel.anchor_bottom = 0.5
+	panel.offset_left = -590.0
+	panel.offset_top = -302.0
+	panel.offset_right = 590.0
+	panel.offset_bottom = 302.0
+	_missions_root.add_child(panel)
+
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 12)
+	panel.add_child(col)
+
+	# Cabecera
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 14)
+	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(head)
+	var title_col := VBoxContainer.new()
+	title_col.add_theme_constant_override("separation", -6)
+	title_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	head.add_child(title_col)
+	var ttl: Label = art.label("MISIONES SIGILOSAS", 44, ArtScript.INK, "display")
+	title_col.add_child(ttl)
+	var subt: Label = art.label("ELIGE TU CONTRATO · MATA AL OBJETIVO Y ESCAPA SIN DEJAR RASTRO", 13, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.72))
+	subt.add_theme_font_override("font", art.spaced_font("ui", 2))
+	title_col.add_child(subt)
+	var stamp: Label = art.label("AGENTE 47 DE CARTÓN", 13, ArtScript.CREAM, "ui")
+	stamp.add_theme_font_override("font", art.spaced_font("ui", 2))
+	stamp.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stamp.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	stamp.add_theme_stylebox_override("normal", _chip_box(ArtScript.RED, 10))
+	head.add_child(stamp)
+	var rule := ColorRect.new()
+	rule.color = Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.24)
+	rule.custom_minimum_size = Vector2(0, 3)
+	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(rule)
+
+	# Tarjetas
+	var cards := HBoxContainer.new()
+	cards.add_theme_constant_override("separation", 14)
+	cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(cards)
+	var accents: Array = [Color("a83a2d"), Color("2f7d78"), Color("b57a18")]
+	var mins: Array = StealthScript.MISSIONS
+	for i in mins.size():
+		var info: Dictionary = mins[i]
+		var acc: Color = accents[i % accents.size()]
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_theme_stylebox_override("panel", art.panel_style(Color("f8ecd6"), ArtScript.INK, 4, 18, true, 5, Vector2(0, 4)))
+		cards.add_child(card)
+		var cc := VBoxContainer.new()
+		cc.add_theme_constant_override("separation", 6)
+		card.add_child(cc)
+		# Banda de color
+		var band := PanelContainer.new()
+		band.add_theme_stylebox_override("panel", _chip_box(acc, 8, 12.0, 4.0))
+		cc.add_child(band)
+		var code_row := HBoxContainer.new()
+		code_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		band.add_child(code_row)
+		var code_l: Label = art.label(str(info.code), 14, Color("fff3dc"), "ui")
+		code_l.add_theme_font_override("font", art.spaced_font("ui", 2))
+		code_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		code_row.add_child(code_l)
+		var time_l: Label = art.label("06:00", 15, Color("fff3dc"), "ui")
+		time_l.add_theme_font_override("font", art.spaced_font("ui", 1))
+		code_row.add_child(time_l)
+		var title: Label = art.label(str(info.title), 38, ArtScript.INK, "display")
+		cc.add_child(title)
+		var obj_row := HBoxContainer.new()
+		obj_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		obj_row.add_theme_constant_override("separation", 8)
+		cc.add_child(obj_row)
+		var obj_tag: Label = art.label("OBJETIVO", 12, Color("fff3dc"), "ui")
+		obj_tag.add_theme_font_override("font", art.spaced_font("ui", 1))
+		obj_tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		obj_tag.add_theme_stylebox_override("normal", _chip_box(ArtScript.INK, 8, 8.0, 2.0))
+		obj_row.add_child(obj_tag)
+		var obj_l: Label = art.label(str(info.objective), 18, acc.darkened(0.2), "display")
+		obj_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		obj_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		obj_row.add_child(obj_l)
+		var brief: Label = art.label(str(info.brief), 15, ArtScript.INK_SOFT, "ui")
+		brief.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		brief.custom_minimum_size = Vector2(0, 86)
+		brief.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		cc.add_child(brief)
+		var intel_panel := PanelContainer.new()
+		intel_panel.add_theme_stylebox_override("panel", art.panel_style(Color("f2e0bf"), Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.35), 2, 12, false, 0, Vector2.ZERO))
+		cc.add_child(intel_panel)
+		var icol := VBoxContainer.new()
+		icol.add_theme_constant_override("separation", 1)
+		intel_panel.add_child(icol)
+		var icap: Label = art.label("PISTA DE INTELIGENCIA", 11, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.66), "ui")
+		icap.add_theme_font_override("font", art.spaced_font("ui", 1))
+		icol.add_child(icap)
+		var intel: Label = art.label(str(info.intel), 13, ArtScript.INK, "ui")
+		intel.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		intel.custom_minimum_size = Vector2(0, 58)
+		icol.add_child(intel)
+		var reward: Label = art.label("SILENCIO TOTAL  ·  CABEZA +300", 12, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.62), "ui")
+		reward.add_theme_font_override("font", art.spaced_font("ui", 1))
+		reward.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cc.add_child(reward)
+		var go: Button = art.button("ACEPTAR MISIÓN", acc, Color("fff3dc") if i != 2 else ArtScript.INK, 28, "display", Vector2(0, 62))
+		go.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if i == 2:
+			go.add_theme_constant_override("outline_size", 0)
+			go.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
+		go.pressed.connect(_start_mission_from_overlay.bind(i))
+		cc.add_child(go)
+
+	# Pie
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 14)
+	col.add_child(foot)
+	var back: Button = art.button("VOLVER", ArtScript.TEAL, Color("fff3dc"), 28, "display", Vector2(210, 58))
+	back.pressed.connect(_on_missions_back)
+	foot.add_child(back)
+	var tip: Label = art.label("UN DISPARO BIEN COLOCADO VALE MÁS QUE CIEN ALARMAS", 13, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.62), "ui")
+	tip.add_theme_font_override("font", art.spaced_font("ui", 1))
+	tip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	tip.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	foot.add_child(tip)
+
+
+func _show_missions(on: bool) -> void:
+	if _missions_root == null:
+		return
+	if _missions_anim and _missions_anim.is_valid():
+		_missions_anim.kill()
+	if on:
+		_missions_root.visible = true
+		_missions_root.modulate.a = 0.0
+		_missions_anim = create_tween()
+		_missions_anim.tween_property(_missions_root, "modulate:a", 1.0, 0.16)
+	else:
+		_missions_root.visible = false
+
+
+func _on_missions_back() -> void:
+	_play("click", -5.0)
+	_show_missions(false)
+
+
+func _start_mission_from_overlay(mission_idx: int) -> void:
+	_play("click", -4.0)
+	_start_game(mission_idx)
 
 
 func _show_toast(idx: int) -> void:
