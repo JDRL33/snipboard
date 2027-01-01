@@ -26,73 +26,105 @@ jobs:
 
     steps:
       - name: Descargar el repositorio
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Instalar Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Instalar Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: |
-            platform-tools
-            build-tools;36.1.0
-            platforms;android-36
+      - name: Preparar Android SDK
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/ci
+          {
+            SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+            export ANDROID_HOME="$SDK"
+            export ANDROID_SDK_ROOT="$SDK"
+            echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+            echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+            echo "SDK: $SDK"
+            ls "$SDK"
+            # Godot 4.8 exige que exista cmdline-tools/latest.
+            if [ ! -d "$SDK/cmdline-tools/latest" ]; then
+              SRC="$(ls -d "$SDK"/cmdline-tools/* 2>/dev/null | grep -v '/latest$' | sort -V | tail -n 1 || true)"
+              echo "cmdline-tools/latest no existe; enlazando: $SRC"
+              if [ -n "$SRC" ]; then
+                ln -s "$SRC" "$SDK/cmdline-tools/latest" 2>/dev/null || sudo ln -s "$SRC" "$SDK/cmdline-tools/latest"
+              fi
+            fi
+            ls "$SDK/cmdline-tools" "$SDK/build-tools" "$SDK/platforms"
+            # Paquetes que Godot 4.8 necesita para exportar.
+            test -x "$SDK/build-tools/36.1.0/apksigner"
+            test -d "$SDK/platforms/android-36"
+            test -d "$SDK/cmdline-tools/latest"
+            test -d "$SDK/platform-tools"
+            echo "Android SDK listo"
+          } 2>&1 | tee /tmp/ci/01-android-sdk.log
 
       - name: Descargar Godot y plantillas de exportacion
         run: |
           set -euo pipefail
-          base="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}"
-          mkdir -p "$HOME/tools/godot" "$HOME/.local/share/godot/export_templates/${TEMPLATES_DIR}"
-          curl -fsSL --retry 3 -o /tmp/godot.zip "${base}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
-          unzip -q -o /tmp/godot.zip -d "$HOME/tools/godot"
-          ln -sf "$HOME/tools/godot/Godot_v${GODOT_VERSION}_linux.x86_64" "$HOME/tools/godot/godot"
-          echo "$HOME/tools/godot" >> "$GITHUB_PATH"
-          curl -fsSL --retry 3 -o /tmp/templates.tpz "${base}/Godot_v${GODOT_VERSION}_export_templates.tpz"
-          unzip -q -o /tmp/templates.tpz -d /tmp/templates
-          cp -r /tmp/templates/templates/. "$HOME/.local/share/godot/export_templates/${TEMPLATES_DIR}/"
-          ls "$HOME/.local/share/godot/export_templates/${TEMPLATES_DIR}/"
+          {
+            base="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}"
+            mkdir -p "$HOME/tools/godot" "$HOME/.local/share/godot/export_templates/${TEMPLATES_DIR}"
+            curl -fsSL --retry 3 -o /tmp/godot.zip "${base}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+            unzip -q -o /tmp/godot.zip -d "$HOME/tools/godot"
+            ln -sf "$HOME/tools/godot/Godot_v${GODOT_VERSION}_linux.x86_64" "$HOME/tools/godot/godot"
+            echo "$HOME/tools/godot" >> "$GITHUB_PATH"
+            curl -fsSL --retry 3 -o /tmp/templates.tpz "${base}/Godot_v${GODOT_VERSION}_export_templates.tpz"
+            unzip -q -o /tmp/templates.tpz -d /tmp/templates
+            cp -r /tmp/templates/templates/. "$HOME/.local/share/godot/export_templates/${TEMPLATES_DIR}/"
+            ls -la "$HOME/.local/share/godot/export_templates/${TEMPLATES_DIR}/"
+            cat "$HOME/.local/share/godot/export_templates/${TEMPLATES_DIR}/version.txt"
+          } 2>&1 | tee /tmp/ci/02-godot.log
 
       - name: Configurar Godot para Android
         run: |
           set -euo pipefail
-          mkdir -p "$HOME/.config/godot" "$HOME/.android"
-          cat > "$HOME/.config/godot/editor_settings-4.8.tres" <<EOF
+          {
+            mkdir -p "$HOME/.config/godot" "$HOME/.android"
+            cat > "$HOME/.config/godot/editor_settings-4.8.tres" <<EOF
           [gd_resource type="EditorSettings" format=3]
 
           [resource]
           export/android/android_sdk_path = "${ANDROID_SDK_ROOT}"
           export/android/java_sdk_path = "${JAVA_HOME}"
           EOF
-          keytool -genkeypair -v \
-            -keystore "$HOME/.android/debug.keystore" \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
-          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
-          echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey" >> "$GITHUB_ENV"
-          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android" >> "$GITHUB_ENV"
-          godot --version
-          echo "Android SDK: ${ANDROID_SDK_ROOT}"
-          ls "${ANDROID_SDK_ROOT}/build-tools" "${ANDROID_SDK_ROOT}/platforms"
+            cat "$HOME/.config/godot/editor_settings-4.8.tres"
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey" >> "$GITHUB_ENV"
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android" >> "$GITHUB_ENV"
+            godot --version
+            echo "Android SDK: ${ANDROID_SDK_ROOT}"
+            echo "JAVA_HOME: ${JAVA_HOME}"
+          } 2>&1 | tee /tmp/ci/03-config.log
 
       - name: Importar el proyecto
-        run: godot --headless --path . --import
+        run: |
+          set -euo pipefail
+          { godot --headless --path . --import; } 2>&1 | tee /tmp/ci/04-import.log
 
       - name: Exportar APK de debug
         run: |
           set -euo pipefail
-          mkdir -p build
-          godot --headless --path . --export-debug "Android" "build/${APK_NAME}"
-          ls -lh "build/${APK_NAME}"
+          {
+            mkdir -p build
+            godot --headless --path . --export-debug "Android" "build/${APK_NAME}"
+            test -s "build/${APK_NAME}"
+            ls -lh "build/${APK_NAME}"
+          } 2>&1 | tee /tmp/ci/05-export.log
 
       - name: Subir APK como artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: snipboard-test-apk
           path: build/snipboard-test.apk
@@ -100,17 +132,25 @@ jobs:
 
       - name: Publicar Release de prueba
         if: github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: test-apk
-          name: "Snipboard - APK de prueba"
-          body: |
-            APK de prueba compilado automaticamente por GitHub Actions.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          NOTES="$(printf 'APK de prueba compilado automaticamente por GitHub Actions.\n\n- Commit: %s\n- Paquete: com.snipboard.game\n- Contenido: pantalla de prueba en horizontal (caja de carton 3D, boton tactil, FPS).\n\nDescarga snipboard-test.apk en el movil, permite instalar apps de origenes desconocidos e instalalo.' "${GITHUB_SHA}")"
+          if gh release view test-apk >/dev/null 2>&1; then
+            gh release upload test-apk build/snipboard-test.apk --clobber
+            gh release edit test-apk --title "Snipboard - APK de prueba" --notes "$NOTES" --prerelease
+          else
+            gh release create test-apk build/snipboard-test.apk --target "$GITHUB_SHA" --title "Snipboard - APK de prueba" --notes "$NOTES" --prerelease
+          fi
 
-            - Commit: `${{ github.sha }}`
-            - Paquete: `com.snipboard.game`
-            - Contenido: pantalla de prueba en horizontal (caja de carton 3D, boton tactil, FPS).
-
-            Descarga `snipboard-test.apk` en el movil, permite instalar apps de origenes desconocidos e instalalo.
-          files: build/snipboard-test.apk
-          prerelease: true
+      - name: Diagnostico de fallo
+        if: failure()
+        run: |
+          shopt -s nullglob
+          for f in /tmp/ci/*.log; do
+            echo "== $f"
+            tail -n 15 "$f" | tr -d '\r' | sed 's/%/%25/g' | while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error title=$(basename "$f")::${line:0:300}"
+            done
+          done
