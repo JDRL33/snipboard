@@ -409,7 +409,7 @@ func _build_panel(root: Control) -> void:
 	foot.size = Vector2(462, 20)
 	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel.add_child(foot)
-	var foot_l: Label = art.label("v0.6  ·  DIORAMA COMPLETO", 14, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.66))
+	var foot_l: Label = art.label("v0.7  ·  WEB", 14, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.66))
 	foot_l.add_theme_font_override("font", art.spaced_font("ui", 2))
 	foot_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	foot.add_child(foot_l)

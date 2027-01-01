@@ -3,7 +3,11 @@
 Juego de sniper 3D en primera persona, con todo el mundo hecho de carton, para Android en horizontal.
 Multijugador por LAN (Duelo 1v1 y FFA 4) y single player contra bots.
 
-**Estado actual: v0.6 · diorama completo y reversos arreglados.** El APK abre el menu principal (diorama de carton animado con franco, diana, lata, molino, nubes y sol de papel; toca la pantalla o pulsa espacio para disparar a la diana) y el boton **JUGAR** lanza una partida FPS de francotiradores contra bots en una plaza de carton grande (32 x 28 m) con muros y coberturas para esconderse:
+**Estado actual: v0.7 · jugable en el navegador (GitHub Pages).**
+
+**Jugar en el navegador:** https://jdrl33.github.io/snipboard/ (se actualiza solo en cada push; no hace falta instalar nada). En movil, gira el telefono en horizontal; en PC se juega con raton y teclado (WASD, clic para apuntar/disparar, clic derecho o Z para la mira).
+
+ La web y el APK abren el menu principal (diorama de carton animado con franco, diana, lata, molino, nubes y sol de papel; toca la pantalla o pulsa espacio para disparar a la diana) y el boton **JUGAR** lanza una partida FPS de francotiradores contra bots en una plaza de carton grande (32 x 28 m) con muros y coberturas para esconderse:
 
 - Vista en primera persona con movimiento libre: **mitad izquierda** de la pantalla es un joystick virtual para moverte (o **WASD / flechas**, **Mayus** para esprintar). **Mitad derecha** apunta arrastrando; un toque rapido dispara (o boton rojo DISPARAR / espacio). **MIRA** (o clic derecho / Z) activa el visor telescopico; **R** recarga; **SALIR** vuelve al menu.
 - Disparo de francotirador: sin mira el tiro se dispersa (mas aun en movimiento); con la mira es preciso al centro. Botones y joystick se dibujan en pantalla.
@@ -13,6 +17,7 @@ Multijugador por LAN (Duelo 1v1 y FFA 4) y single player contra bots.
 - **Diorama completo en 360°**: cielo de cartón, colinas, pinos y cercas en los cuatro lados de la plaza (antes los laterales y la parte trasera quedaban vacíos). Todos los recortes (banderines, bots, casas, nubes, decorado) muestran su color también por detrás, con contorno de tinta, en vez de verse negros.
 - Panel de fin de ronda (VICTORIA o DERROTA) con bajas, puntos y precision, OTRA VEZ y MENU.
 - DUELO LAN y FFA LAN siguen mostrando el aviso de "proximamente".
+- Version web: cada push a `main` exporta el juego a HTML5/WebGL (sin hilos, compatible con GitHub Pages) y lo publica automaticamente en el enlace de arriba con el workflow `.github/workflows/web.yml`.
 
 ## Tecnologia
 

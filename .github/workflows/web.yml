@@ -1,0 +1,79 @@
+name: Web (navegador)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: web-pages
+  cancel-in-progress: false
+
+env:
+  GODOT_VERSION: 4.8-stable
+  TEMPLATES_DIR: 4.8.stable
+
+jobs:
+  build:
+    name: Compilar version web
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v7
+
+      - name: Descargar Godot y plantillas de exportacion
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}"
+          mkdir -p "$HOME/tools/godot" "$HOME/.local/share/godot/export_templates/${TEMPLATES_DIR}"
+          curl -fsSL --retry 3 -o /tmp/godot.zip "${base}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q -o /tmp/godot.zip -d "$HOME/tools/godot"
+          ln -sf "$HOME/tools/godot/Godot_v${GODOT_VERSION}_linux.x86_64" "$HOME/tools/godot/godot"
+          echo "$HOME/tools/godot" >> "$GITHUB_PATH"
+          curl -fsSL --retry 3 -o /tmp/templates.tpz "${base}/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          unzip -q -o /tmp/templates.tpz -d /tmp/templates
+          cp -r /tmp/templates/templates/. "$HOME/.local/share/godot/export_templates/${TEMPLATES_DIR}/"
+          ls -la "$HOME/.local/share/godot/export_templates/${TEMPLATES_DIR}/" | grep -i web || true
+
+      - name: Importar el proyecto
+        run: godot --headless --path . --import
+
+      - name: Exportar version web
+        run: |
+          set -euo pipefail
+          mkdir -p build/web
+          godot --headless --path . --export-release "Web" build/web/index.html
+          test -s build/web/index.html
+          test -s build/web/index.wasm
+          test -s build/web/index.pck
+          touch build/web/.nojekyll
+          ls -lh build/web
+
+      - name: Configurar Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - name: Subir web como artifact de Pages
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: build/web
+
+  deploy:
+    name: Publicar en GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Desplegar
+        id: deployment
+        uses: actions/deploy-pages@v4
