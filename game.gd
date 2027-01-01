@@ -1,6 +1,7 @@
 extends Node3D
-## Modo 1 jugador: vista en primera persona del puesto de tiro, mira,
-## disparo, vidas, puntos y panel de fin de ronda.
+## Modo 1 jugador estilo FPS: camara en primera persona que se mueve por la
+## plaza de carton (joystick izquierdo / WASD), mira con el lado derecho o el
+## raton, disparo, recarga, vidas, puntos y panel de fin de ronda.
 
 signal exit_requested
 
@@ -13,10 +14,12 @@ const MAX_HP := 3
 const ROUND_TIME := 90.0
 const MAG_SIZE := 5
 const RELOAD_TIME := 1.05
-const YAW_LIMIT := 38.0
-const PITCH_MIN := -15.0
-const PITCH_MAX := 9.0
-const BASE_PITCH := -4.0
+const PITCH_MIN := -68.0
+const PITCH_MAX := 62.0
+const BASE_PITCH := -3.0
+const WALK_SPEED := 3.9
+const RUN_SPEED := 5.6
+const JOY_RADIUS := 62.0
 
 var art: Node
 var arena: Node3D
@@ -51,6 +54,15 @@ var _hitmarker_t := -1.0
 var _hitmarker_head := false
 var _t := 0.0
 var _hint_shown := false
+var _streak := 0
+var _multi_t := 0.0
+var _multi_count := 0
+var _regen_t := 0.0
+var _feed: Array = []
+var _medal_tw: Tween
+var _bob_phase := 0.0
+var _bob_amt := 0.0
+var _sprint := false
 var _qa_live := false
 var _qa_auto := false
 var _qa_next_shot := 0.0
@@ -63,6 +75,12 @@ var _dragging := false
 var _drag_moved := 0.0
 var _drag_t := 0.0
 var _touch_mode := false
+var _look_id := -1
+var _joy_id := -1
+var _joy_vec := Vector2.ZERO
+var _joy_origin := Vector2.ZERO
+var _joy_knob := Vector2.ZERO
+var _joy_visible := false
 
 # HUD
 var _root: Control
@@ -70,13 +88,17 @@ var _scope_rect: ColorRect
 var _scope_mat: ShaderMaterial
 var _reticle: ScopeReticle
 var _damage_rect: ColorRect
+var _joy_indicator: JoystickDraw
 var _crosshair: CrosshairDraw
 var _hitmarker: HitMarkerDraw
 var _kills_label: Label
 var _time_label: Label
 var _score_label: Label
 var _ammo_label: Label
+var _ammo_caption: Label
 var _ammo_chip: PanelContainer
+var _feed_box: VBoxContainer
+var _medal: Label
 var _hearts: Array = []
 var _fire_btn: Button
 var _scope_btn: Button
@@ -133,6 +155,25 @@ func reset_round() -> void:
 	_dragging = false
 	_drag_id = -1
 	_drag_moved = 0.0
+	_look_id = -1
+	_joy_id = -1
+	_joy_vec = Vector2.ZERO
+	_joy_visible = false
+	_bob_phase = 0.0
+	_bob_amt = 0.0
+	_sprint = false
+	_streak = 0
+	_multi_t = 0.0
+	_multi_count = 0
+	_regen_t = 0.0
+	_clear_feed()
+	if _medal:
+		if _medal_tw and _medal_tw.is_valid():
+			_medal_tw.kill()
+		_medal.modulate.a = 0.0
+	if _joy_indicator:
+		_joy_indicator.active = false
+		_joy_indicator.queue_redraw()
 	arena.reset_round()
 	if _scope_rect:
 		_scope_rect.visible = false
@@ -226,19 +267,36 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventScreenTouch:
 		_touch_mode = true
-		if event.pressed and _drag_id < 0:
-			_drag_id = event.index
-			_dragging = true
-			_drag_moved = 0.0
-			_drag_t = 0.0
-		elif not event.pressed and event.index == _drag_id:
-			var tap: bool = _drag_moved < 16.0 and _drag_t < 0.34
-			_dragging = false
-			_drag_id = -1
-			if tap:
-				_try_shoot()
+		var left_zone: bool = event.position.x < _root.size.x * 0.42 and event.position.y > 74.0
+		if event.pressed:
+			if left_zone and _joy_id < 0:
+				_joy_id = event.index
+				_joy_origin = event.position
+				_joy_knob = event.position
+				_joy_vec = Vector2.ZERO
+				_joy_visible = true
+				_joy_refresh()
+			elif not left_zone and _look_id < 0:
+				_look_id = event.index
+				_dragging = true
+				_drag_moved = 0.0
+				_drag_t = 0.0
+		else:
+			if event.index == _joy_id:
+				_joy_id = -1
+				_joy_vec = Vector2.ZERO
+				_joy_visible = false
+				_joy_refresh()
+			elif event.index == _look_id:
+				var tap: bool = _drag_moved < 16.0 and _drag_t < 0.34
+				_dragging = false
+				_look_id = -1
+				if tap:
+					_try_shoot()
 	elif event is InputEventScreenDrag:
-		if event.index == _drag_id:
+		if event.index == _joy_id:
+			_joy_update(event.position)
+		elif event.index == _look_id:
 			_aim_by(event.relative)
 			_drag_moved += event.relative.length()
 	elif event is InputEventMouseButton:
@@ -268,7 +326,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		match event.keycode:
 			KEY_SPACE, KEY_ENTER:
 				_try_shoot()
-			KEY_Z, KEY_SHIFT:
+			KEY_Z:
 				_toggle_scope()
 			KEY_R:
 				_start_reload()
@@ -276,10 +334,29 @@ func _unhandled_input(event: InputEvent) -> void:
 				_on_exit_pressed()
 
 
+func _joy_update(pos: Vector2) -> void:
+	var d: Vector2 = pos - _joy_origin
+	if d.length() > JOY_RADIUS:
+		d = d.normalized() * JOY_RADIUS
+	_joy_knob = _joy_origin + d
+	_joy_vec = d / JOY_RADIUS
+	_joy_refresh()
+
+
+func _joy_refresh() -> void:
+	if _joy_indicator == null:
+		return
+	_joy_indicator.active = _joy_visible
+	_joy_indicator.origin = _joy_origin
+	_joy_indicator.knob = _joy_knob
+	_joy_indicator.radius = JOY_RADIUS
+	_joy_indicator.queue_redraw()
+
+
 func _aim_by(rel: Vector2) -> void:
-	var factor: float = lerpf(1.0, 0.28, _scope_amt)
-	_yaw = clampf(_yaw - rel.x * 0.07 * factor, -YAW_LIMIT, YAW_LIMIT)
-	_pitch = clampf(_pitch - rel.y * 0.055 * factor, PITCH_MIN, PITCH_MAX)
+	var factor: float = lerpf(1.0, 0.3, _scope_amt)
+	_yaw = wrapf(_yaw - rel.x * 0.105 * factor, -180.0, 180.0)
+	_pitch = clampf(_pitch - rel.y * 0.082 * factor, PITCH_MIN, PITCH_MAX)
 
 
 func _toggle_scope() -> void:
@@ -306,7 +383,11 @@ func _try_shoot() -> void:
 	_shake = maxf(_shake, 0.5)
 	_cross_spread = 14.0
 	_play_sfx("shot", -1.0)
-	var res: Dictionary = arena.player_fire()
+	# Sin mira el disparo se dispersa (y mas aun en movimiento); con la mira es preciso.
+	var spread: float = 0.0
+	if not _qa_mode:
+		spread = lerpf(2.1, 0.04, _scope_amt) + arena.player_moving * 1.6
+	var res: Dictionary = arena.player_fire(spread)
 	if bool(res.hit):
 		var pts: int = int(res.points)
 		_hits += 1
@@ -315,12 +396,13 @@ func _try_shoot() -> void:
 		_hitmarker_t = 0.0
 		_hitmarker_head = bool(res.headshot)
 		_play_sfx("headshot" if bool(res.headshot) else "hit", -3.0)
+		_on_kill_fx(pts, bool(res.headshot), str(res.get("name", "BOT")))
 		_update_hud()
 		# La dificultad sube poco a poco
 		arena.max_active = 2 if _kills < 2 else 3
-		arena.spawn_delay = clampf(0.95 - 0.06 * float(_kills), 0.60, 1.0)
-		arena.up_duration = clampf(3.3 - 0.12 * float(_kills), 2.4, 3.3)
-		arena.bot_hit_chance = clampf(0.28 + 0.02 * float(_kills), 0.28, 0.42)
+		arena.spawn_delay = clampf(0.95 - 0.06 * float(_kills), 0.55, 1.0)
+		arena.roam_time = clampf(6.2 - 0.3 * float(_kills), 4.2, 6.2)
+		arena.bot_hit_chance = clampf(0.26 + 0.02 * float(_kills), 0.26, 0.40)
 		arena.bot_first_shot = clampf(1.55 - 0.06 * float(_kills), 1.15, 1.55)
 		if _kills >= TARGET_KILLS:
 			_finish(true)
@@ -351,6 +433,8 @@ func _on_bot_fired(hit: bool, _origin: Vector3) -> void:
 	if not hit:
 		return
 	_hp -= 1
+	_regen_t = 0.0
+	_streak = 0
 	_shake = 1.0
 	_damage_flash()
 	_play_sfx("hit", -4.0)
@@ -382,6 +466,7 @@ func _process(delta: float) -> void:
 	_drag_t += delta
 
 	if _round_active and not _ended:
+		_update_move(delta)
 		_time_left = maxf(0.0, _time_left - delta)
 		if _reload_wait > 0.0:
 			_reload_wait -= delta
@@ -397,6 +482,18 @@ func _process(delta: float) -> void:
 		_update_time_hud()
 		if _time_left <= 0.0:
 			_finish(false, "Se acabó el tiempo.")
+		# Regeneracion lenta de vida si no te han dado en un rato
+		if _hp < MAX_HP:
+			_regen_t += delta
+			if _regen_t >= 4.2:
+				_regen_t = 0.0
+				_hp += 1
+				_update_hud()
+	if _multi_t > 0.0:
+		_multi_t -= delta
+		if _multi_t <= 0.0:
+			_multi_count = 0
+	_update_feed(delta)
 
 	if _end_pending:
 		_end_delay -= delta
@@ -429,7 +526,7 @@ func _process(delta: float) -> void:
 			_scope_mat.set_shader_parameter("aspect", _root.size.x / maxf(_root.size.y, 1.0))
 	if _crosshair:
 		_crosshair.visible = _scope_amt < 0.5
-		_crosshair.gap = 8.0 + _cross_spread
+		_crosshair.gap = 8.0 + _cross_spread + arena.player_moving * 9.0 * (1.0 - _scope_amt)
 		_crosshair.queue_redraw()
 	# Marcador de impacto
 	if _hitmarker_t >= 0.0:
@@ -444,14 +541,54 @@ func _process(delta: float) -> void:
 	_apply_cam()
 
 
+func _update_move(delta: float) -> void:
+	# WASD / flechas + joystick tactil de la mitad izquierda.
+	var mv := Vector2.ZERO
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+		mv.y -= 1.0
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+		mv.y += 1.0
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		mv.x -= 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		mv.x += 1.0
+	mv += _joy_vec
+	if mv.length() > 1.0:
+		mv = mv.normalized()
+	_sprint = Input.is_key_pressed(KEY_SHIFT)
+	var speed: float = RUN_SPEED if _sprint else WALK_SPEED
+	var amt: float = clampf(mv.length(), 0.0, 1.0)
+	if arena != null and amt > 0.03:
+		var yr: float = deg_to_rad(_yaw)
+		var fwd := Vector2(-sin(yr), -cos(yr))
+		var right := Vector2(cos(yr), -sin(yr))
+		var dir: Vector2 = right * mv.x - fwd * mv.y
+		if dir.length() > 0.001:
+			var next: Vector3 = arena.player_pos + Vector3(dir.x, 0.0, dir.y).normalized() * speed * minf(amt, 1.0) * delta
+			arena.player_pos = arena.resolve_position(next, ArenaScript.PLAYER_RADIUS)
+			arena.player_moving = amt
+		else:
+			arena.player_moving = 0.0
+	else:
+		arena.player_moving = 0.0
+	# Balanceo de cabeza y arma al caminar
+	var target_bob: float = amt * (1.0 - 0.8 * _scope_amt)
+	if target_bob > 0.02:
+		_bob_phase += delta * (11.5 if _sprint else 9.2)
+	_bob_amt = move_toward(_bob_amt, target_bob, delta * 5.0)
+	arena.set_motion(_bob_phase, _bob_amt)
+
+
 func _apply_cam() -> void:
 	if arena == null or arena.cam == null:
 		return
-	var sway_scale: float = 1.0 - 0.7 * _scope_amt
-	var sway_yaw: float = sin(_t * 0.7) * 0.25 * sway_scale
-	var sway_pitch: float = sin(_t * 0.9 + 1.0) * 0.16 * sway_scale
+	var sway_scale: float = 1.0 - 0.75 * _scope_amt
+	var sway_yaw: float = sin(_t * 0.7) * 0.22 * sway_scale
+	var sway_pitch: float = sin(_t * 0.9 + 1.0) * 0.14 * sway_scale
 	var sh_p: float = sin(_t * 57.0) * 1.5 * _shake
 	var sh_y: float = sin(_t * 71.0 + 1.3) * 1.5 * _shake
+	var bob_y: float = absf(sin(_bob_phase)) * 0.055 * _bob_amt * sway_scale
+	arena.cam.position = arena.player_pos + Vector3(0.0, ArenaScript.EYE_HEIGHT + bob_y, 0.0)
 	arena.cam.rotation_degrees = Vector3(_pitch + _kick + sway_pitch + sh_p, _yaw + sway_yaw + sh_y, 0.0)
 	arena.cam.force_update_transform()
 
@@ -545,6 +682,13 @@ func _build_hud() -> void:
 	art.full_rect(_damage_rect)
 	_root.add_child(_damage_rect)
 
+	# --- Joystick virtual (mitad izquierda) ---
+	_joy_indicator = JoystickDraw.new()
+	_joy_indicator.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_joy_indicator.active = false
+	art.full_rect(_joy_indicator)
+	_root.add_child(_joy_indicator)
+
 	# --- Punto de mira y marcador de impacto ---
 	_crosshair = CrosshairDraw.new()
 	_crosshair.ink = ArtScript.INK
@@ -634,35 +778,60 @@ func _build_hud() -> void:
 	# --- Botones de accion (abajo a la derecha) ---
 	_fire_btn = art.round_button("DISPARAR", ArtScript.RED, 132, 21, Color("fff3dc"))
 	_fire_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	_place(_fire_btn, 1.0, 1.0, 1.0, 1.0, -166.0, -166.0, -34.0, -34.0)
+	_place(_fire_btn, 1.0, 1.0, 1.0, 1.0, -166.0, -160.0, -34.0, -28.0)
 	_fire_btn.pressed.connect(_try_shoot)
 	_root.add_child(_fire_btn)
 
 	_scope_btn = art.round_button("MIRA", ArtScript.TEAL, 92, 20, Color("fff3dc"))
 	_scope_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	_place(_scope_btn, 1.0, 1.0, 1.0, 1.0, -282.0, -144.0, -190.0, -52.0)
+	_place(_scope_btn, 1.0, 1.0, 1.0, 1.0, -280.0, -140.0, -188.0, -48.0)
 	_scope_btn.pressed.connect(_toggle_scope)
 	_root.add_child(_scope_btn)
 
 	_ammo_chip = PanelContainer.new()
 	_ammo_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_ammo_chip.add_theme_stylebox_override("panel", _card_style(Color("fff3dc"), 3, 13, 12.0, 4.0))
-	_place(_ammo_chip, 1.0, 1.0, 1.0, 1.0, -206.0, -210.0, -34.0, -176.0)
+	_ammo_chip.add_theme_stylebox_override("panel", _card_style(Color("fff3dc"), 3, 14, 14.0, 5.0))
+	_place(_ammo_chip, 1.0, 1.0, 1.0, 1.0, -248.0, -238.0, -34.0, -176.0)
 	_root.add_child(_ammo_chip)
-	_ammo_label = art.label("MUNICIÓN 5/5", 13, ArtScript.INK, "ui")
-	_ammo_label.add_theme_font_override("font", art.spaced_font("ui", 1))
+	var acol := VBoxContainer.new()
+	acol.add_theme_constant_override("separation", -7)
+	acol.alignment = BoxContainer.ALIGNMENT_CENTER
+	acol.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ammo_chip.add_child(acol)
+	_ammo_caption = art.label("SNIPER DE CARTÓN", 11, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.72), "ui")
+	_ammo_caption.add_theme_font_override("font", art.spaced_font("ui", 2))
+	_ammo_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	acol.add_child(_ammo_caption)
+	_ammo_label = art.label("5 / 5", 32, ArtScript.INK, "display")
 	_ammo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_ammo_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_ammo_chip.add_child(_ammo_label)
+	acol.add_child(_ammo_label)
 
 	# --- Ayuda abajo a la izquierda ---
-	_hint = art.label("ARRASTRA PARA APUNTAR  ·  BOTÓN ROJO PARA DISPARAR", 16, Color("fff3dc"), "ui", 9, ArtScript.INK, Color(0, 0, 0, 0.25), Vector2(0, 2))
+	_hint = art.label("IZQUIERDA: MOVER  ·  DERECHA: APUNTAR  ·  TOCA PARA DISPARAR", 15, Color("fff3dc"), "ui", 9, ArtScript.INK, Color(0, 0, 0, 0.25), Vector2(0, 2))
 	_hint.add_theme_font_override("font", art.spaced_font("ui", 1))
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_place(_hint, 0.0, 1.0, 0.0, 1.0, 30.0, -62.0, 620.0, -26.0)
+	_place(_hint, 0.0, 1.0, 0.0, 1.0, 30.0, -62.0, 690.0, -26.0)
 	_root.add_child(_hint)
+
+	# --- Feed de bajas (estilo Call of Duty) ---
+	_feed_box = VBoxContainer.new()
+	_feed_box.alignment = BoxContainer.ALIGNMENT_BEGIN
+	_feed_box.add_theme_constant_override("separation", 5)
+	_feed_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(_feed_box, 1.0, 0.0, 1.0, 0.0, -440.0, 88.0, -26.0, 250.0)
+	_root.add_child(_feed_box)
+
+	# --- Medalla de baja (bajo la mira) ---
+	_medal = art.label("", 30, Color("fff3dc"), "display", 12, ArtScript.INK, Color(0.04, 0.02, 0.01, 0.6), Vector2(0, 3))
+	_medal.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_medal.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_medal.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(_medal, 0.5, 0.5, 0.5, 0.5, -340.0, 66.0, 340.0, 118.0)
+	_medal.pivot_offset = Vector2(340, 26)
+	_medal.modulate.a = 0.0
+	_root.add_child(_medal)
 
 	_build_end_panel()
 
@@ -816,20 +985,113 @@ func _update_hud() -> void:
 	if _score_label:
 		_score_label.text = "%04d" % _score
 	if _ammo_label:
+		_ammo_label.add_theme_font_override("font", art.font("display") if _reloading <= 0.0 else art.spaced_font("ui", 1))
 		if _reloading > 0.0:
 			_ammo_label.text = "RECARGANDO…"
+			_ammo_label.add_theme_font_size_override("font_size", 17)
 			_ammo_label.add_theme_color_override("font_color", ArtScript.RED_DARK)
 			if _ammo_chip:
-				_ammo_chip.add_theme_stylebox_override("panel", _card_style(Color("ffd98a"), 3, 13, 12.0, 4.0))
+				_ammo_chip.add_theme_stylebox_override("panel", _card_style(Color("ffd98a"), 3, 14, 14.0, 5.0))
 		else:
-			_ammo_label.text = "MUNICIÓN %d/%d" % [_ammo, MAG_SIZE]
+			_ammo_label.text = "%d / %d" % [_ammo, MAG_SIZE]
+			_ammo_label.add_theme_font_size_override("font_size", 32)
 			_ammo_label.add_theme_color_override("font_color", ArtScript.RED if _ammo == 0 else ArtScript.INK)
 			if _ammo_chip:
-				_ammo_chip.add_theme_stylebox_override("panel", _card_style(Color("fff3dc"), 3, 13, 12.0, 4.0))
+				_ammo_chip.add_theme_stylebox_override("panel", _card_style(Color("fff3dc"), 3, 14, 14.0, 5.0))
 	for i in _hearts.size():
 		var h: HeartIcon = _hearts[i]
 		h.full = i < _hp
 		h.queue_redraw()
+
+
+func _on_kill_fx(pts: int, head: bool, bname: String) -> void:
+	_streak += 1
+	if _multi_t > 0.0:
+		_multi_count += 1
+	else:
+		_multi_count = 1
+	_multi_t = 3.4
+	_add_feed("TÚ  ▸  %s   +%d%s" % [bname, pts, "  ★" if head else ""], head)
+	var parts: Array = []
+	if _multi_count == 2:
+		parts.append("DOBLE BAJA")
+	elif _multi_count >= 3:
+		parts.append("TRIPLE BAJA")
+	parts.append("¡A LA CABEZA!" if head else "BAJA")
+	parts.append("+%d" % pts)
+	if _streak >= 3:
+		parts.append("RACHA x%d" % _streak)
+	_show_medal("  ·  ".join(parts), head)
+
+
+func _show_medal(text: String, head: bool) -> void:
+	if _medal == null:
+		return
+	_medal.text = text
+	_medal.add_theme_color_override("font_color", ArtScript.MUSTARD if head else Color("fff3dc"))
+	_medal.modulate.a = 0.0
+	_medal.scale = Vector2(0.72, 0.72)
+	if _medal_tw and _medal_tw.is_valid():
+		_medal_tw.kill()
+	_medal_tw = create_tween()
+	_medal_tw.set_parallel(true)
+	_medal_tw.tween_property(_medal, "modulate:a", 1.0, 0.12)
+	_medal_tw.tween_property(_medal, "scale", Vector2.ONE, 0.2).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_medal_tw.set_parallel(false)
+	_medal_tw.tween_interval(0.9)
+	_medal_tw.tween_property(_medal, "modulate:a", 0.0, 0.3)
+
+
+func _add_feed(text: String, head: bool) -> void:
+	if _feed_box == null:
+		return
+	var p := PanelContainer.new()
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.size_flags_horizontal = Control.SIZE_SHRINK_END
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.10, 0.06, 0.03, 0.74)
+	sb.border_color = Color(0.95, 0.85, 0.66, 0.38)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(10)
+	sb.content_margin_left = 12.0
+	sb.content_margin_right = 12.0
+	sb.content_margin_top = 4.0
+	sb.content_margin_bottom = 5.0
+	p.add_theme_stylebox_override("panel", sb)
+	var l: Label = art.label(text, 14, ArtScript.MUSTARD if head else Color("fff3dc"), "ui")
+	l.add_theme_font_override("font", art.spaced_font("ui", 1))
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	p.add_child(l)
+	_feed_box.add_child(p)
+	_feed.append({"node": p, "t": 0.0})
+	if _feed.size() > 4:
+		var old: Dictionary = _feed.pop_front()
+		var on: Node = old.node
+		if is_instance_valid(on):
+			on.queue_free()
+
+
+func _update_feed(delta: float) -> void:
+	for i in range(_feed.size() - 1, -1, -1):
+		var e: Dictionary = _feed[i]
+		e.t = float(e.t) + delta
+		var node: Control = e.node
+		if not is_instance_valid(node):
+			_feed.remove_at(i)
+			continue
+		if float(e.t) > 3.0:
+			node.modulate.a = clampf(1.0 - (float(e.t) - 3.0) / 0.4, 0.0, 1.0)
+		if float(e.t) >= 3.4:
+			node.queue_free()
+			_feed.remove_at(i)
+
+
+func _clear_feed() -> void:
+	for e in _feed:
+		var node: Node = e.node
+		if is_instance_valid(node):
+			node.queue_free()
+	_feed.clear()
 
 
 func _update_time_hud() -> void:
@@ -856,7 +1118,7 @@ func qa_prepare(kind: String) -> void:
 		arena.bots_enabled = true
 		arena.max_active = 1
 		arena.spawn_delay = 0.3
-		arena.up_duration = 2.6
+		arena.roam_time = 12.0
 		arena.bot_first_shot = 0.35
 		arena.bot_hit_chance = 1.0
 		_update_hud()
@@ -869,7 +1131,7 @@ func qa_prepare(kind: String) -> void:
 		arena.bots_enabled = true
 		arena.max_active = 2
 		arena.spawn_delay = 0.35
-		arena.up_duration = 1.4
+		arena.roam_time = 9.0
 		arena.bot_first_shot = 0.55
 		arena.bot_hit_chance = 0.5
 		_update_hud()
@@ -881,25 +1143,33 @@ func qa_prepare(kind: String) -> void:
 		"novm":
 			arena.set_viewmodel_visible(false)
 		"bots":
-			arena.qa_spawn([1, 3, 5])
+			_qa_spawn(Vector3(-3.4, 0.0, -1.2), 0)
+			_qa_spawn(Vector3(1.2, 0.0, -4.4), 1)
+			_qa_spawn(Vector3(5.6, 0.0, -0.6), 2)
+			_yaw = 0.0
+			_pitch = -2.5
+			_apply_cam()
 		"near":
-			arena.qa_spawn([2, 4])
+			_qa_spawn(Vector3(-1.8, 0.0, 1.2), 2)
+			_qa_spawn(Vector3(3.2, 0.0, -1.4), 0)
+			_yaw = 0.0
+			_pitch = -2.0
+			_apply_cam()
 		"scope":
-			var b: Dictionary = arena.qa_set_bot_up(3, 0)
-			arena.qa_spawn([1], 1)
+			var b: Dictionary = _qa_spawn(Vector3(2.4, 0.0, -5.2), 1)
 			_aim_at_bot(b, false)
 			_scoped = true
 			_scope_amt = 1.0
 			arena.set_zoom(1.0)
 			arena.set_viewmodel_visible(false)
 		"hit":
-			var b: Dictionary = arena.qa_set_bot_up(4, 1)
+			var b: Dictionary = _qa_spawn(Vector3(1.0, 0.0, -5.0), 3)
 			_aim_at_bot(b, false)
 		"head":
-			var b: Dictionary = arena.qa_set_bot_up(4, 2)
+			var b: Dictionary = _qa_spawn(Vector3(0.8, 0.0, -4.6), 2)
 			_aim_at_bot(b, true)
 		"scopehit":
-			var b: Dictionary = arena.qa_set_bot_up(3, 0)
+			var b: Dictionary = _qa_spawn(Vector3(2.0, 0.0, -5.4), 0)
 			_aim_at_bot(b, true)
 			_scoped = true
 			_scope_amt = 1.0
@@ -950,13 +1220,24 @@ func _qa_autopilot(delta: float) -> void:
 	_try_shoot()
 
 
+func _qa_spawn(pos: Vector3, variant: int) -> Dictionary:
+	return arena.spawn_bot(pos, variant, true)
+
+
 func _aim_at_bot(b: Dictionary, head: bool) -> void:
+	if b.is_empty():
+		return
 	var node: Node3D = b.node
-	var s: float = float(b.scale)
-	var y: float = (1.67 if head else 1.13) * s
-	var target := Vector3(node.position.x, node.position.y + y, node.position.z)
-	var d: Vector3 = target - arena.cam.position
-	_yaw = clampf(rad_to_deg(atan2(-d.x, -d.z)), -YAW_LIMIT, YAW_LIMIT)
+	var target: Node3D = b.target
+	var s: float = ArenaScript.BOT_SCALE
+	var y: float = node.position.y + target.position.y + (1.67 if head else 1.13) * s
+	_aim_at(Vector3(node.position.x, y, node.position.z))
+
+
+func _aim_at(target: Vector3) -> void:
+	var eye: Vector3 = arena.player_pos + Vector3(0.0, ArenaScript.EYE_HEIGHT, 0.0)
+	var d: Vector3 = target - eye
+	_yaw = rad_to_deg(atan2(-d.x, -d.z))
 	_pitch = clampf(rad_to_deg(atan2(d.y, sqrt(d.x * d.x + d.z * d.z))), PITCH_MIN, PITCH_MAX)
 	_apply_cam()
 
@@ -969,6 +1250,25 @@ func qa_fire() -> void:
 
 
 # ================================================================== CONTROLES DIBUJADOS
+class JoystickDraw extends Control:
+	var active := false
+	var origin := Vector2.ZERO
+	var knob := Vector2.ZERO
+	var radius := 62.0
+
+	func _draw() -> void:
+		if not active:
+			return
+		var ink := Color("2a180e")
+		var cream := Color("fff3dc")
+		draw_circle(origin, radius * 1.16, Color(ink.r, ink.g, ink.b, 0.30))
+		draw_arc(origin, radius * 1.16, 0.0, TAU, 48, Color(cream.r, cream.g, cream.b, 0.55), 3.5, true)
+		draw_circle(origin, radius * 0.42, Color(cream.r, cream.g, cream.b, 0.35))
+		draw_circle(knob, radius * 0.56, ink)
+		draw_circle(knob, radius * 0.44, cream)
+		draw_circle(knob, radius * 0.18, Color("d54a2c"))
+
+
 class CrosshairDraw extends Control:
 	var ink: Color
 	var cream: Color

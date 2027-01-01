@@ -20,7 +20,7 @@ const SFX := {
 }
 
 const MODES := [
-	{"title": "1 JUGADOR", "body": "Duelo contra bots en el campo de tiro de cartón."},
+	{"title": "1 JUGADOR", "body": "FPS de francotiradores contra bots en el campo de tiro de cartón."},
 	{"title": "DUELO LAN", "body": "1 contra 1 por red local, sin internet. Próximamente."},
 	{"title": "FFA LAN", "body": "Todos contra todos, hasta 4 francotiradores. Próximamente."},
 ]
@@ -237,6 +237,31 @@ func _process(delta: float) -> void:
 				tp.position = Vector2(820.0, 300.0)
 				tp.pressed = pressed
 				get_viewport().push_input(tp, true)
+	if _qa_game == "move" and _game != null:
+		if _frame == 11:
+			# Joystick izquierdo: tocar y empujar hacia adelante
+			var jp := Vector2(170.0, 520.0)
+			var jt := InputEventScreenTouch.new()
+			jt.index = 0
+			jt.position = jp
+			jt.pressed = true
+			get_viewport().push_input(jt, true)
+			var jd := InputEventScreenDrag.new()
+			jd.index = 0
+			jd.position = jp + Vector2(0.0, -80.0)
+			jd.relative = Vector2(0.0, -80.0)
+			get_viewport().push_input(jd, true)
+		elif _frame == 55:
+			print("QA move t=55 pos=%s" % str(_game.arena.player_pos))
+		elif _frame == 100:
+			var jr := InputEventScreenTouch.new()
+			jr.index = 0
+			jr.position = Vector2(170.0, 440.0)
+			jr.pressed = false
+			get_viewport().push_input(jr, true)
+			print("QA move t=100 pos=%s" % str(_game.arena.player_pos))
+		elif _frame == 140:
+			print("QA move t=140 pos=%s" % str(_game.arena.player_pos))
 	if _qa_click_play and _frame == 10:
 		_qa_click_play = false
 		# Toque real sobre el boton JUGAR del panel (pipeline de entrada normal)
@@ -384,7 +409,7 @@ func _build_panel(root: Control) -> void:
 	foot.size = Vector2(462, 20)
 	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel.add_child(foot)
-	var foot_l: Label = art.label("v0.3  ·  1 JUGADOR", 14, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.66))
+	var foot_l: Label = art.label("v0.4  ·  SNIPER FPS", 14, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.66))
 	foot_l.add_theme_font_override("font", art.spaced_font("ui", 2))
 	foot_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	foot.add_child(foot_l)
