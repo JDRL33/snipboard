@@ -1,0 +1,14 @@
+# Godot 4
+.godot/
+/android/
+*.translation
+
+# Exportaciones
+/build/
+*.apk
+*.aab
+*.idsig
+
+# Sistema
+.DS_Store
+*.tmp
