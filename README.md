@@ -3,11 +3,21 @@
 Juego de sniper 3D en primera persona, con todo el mundo hecho de carton, para Android en horizontal.
 Misiones de sigilo estilo Hitman / Silent Assassin, campo de tiro contra bots y multijugador LAN (Duelo 1v1 y FFA 4, proximamente).
 
-**Estado actual: v0.8 · jugable en el navegador (GitHub Pages).**
+**Estado actual: v0.9 · jugable en el navegador (GitHub Pages).**
 
 **Jugar en el navegador:** https://jdrl33.github.io/snipboard/ (se actualiza solo en cada push; no hace falta instalar nada). En movil, gira el telefono en horizontal; en PC se juega con raton y teclado (WASD, clic para apuntar/disparar, clic derecho o Z para la mira).
 
  La web y el APK abren el menu principal (diorama de carton animado con franco, diana, lata, molino, nubes y sol de papel; toca la pantalla o pulsa espacio para disparar a la diana).
+
+### DUELO SNIPER (v0.9, 1 vs 1 en un pueblo de cartón)
+
+El boton principal **DUELO SNIPER** lanza un duelo 1 contra 1 en un pueblo de carton mucho mas grande que la plaza (92 x 90 m): 12 casas con ventanas y puertas, iglesia con campanario y reloj, plaza con fuente, pozo, puestos, carros, muros bajos, cajas, barriles, farolas, arboles y calles con grafo de navegacion.
+
+- Solo hay **dos francotiradores**: tu y un unico rival. Empiezas en el extremo sur del pueblo mirando a la iglesia; el rival vigila desde el campanario con un brillo dorado en la mira y un laser rojo que te avisa cuando va a disparar.
+- **IA de francotirador**: otea desde el campanario, te detecta por linea de vision, apunta (1,35 s con brillo y laser), dispara con cierta probabilidad de acierto y recarga; si te escondes y aguanta 15 s sin verte, **baja del campanario a buscarte** por las calles (grafo BFS), te detecta en el suelo y dispara; si te pierde vuelve a subir al campanario.
+- **Cubrirte importa**: agachado o en movimiento reduce su probabilidad de acierto; los muros, cajas y casas cortan la linea de vision y el laser. Tienes 3 corazones.
+- **Duelo a 180 segundos**: +1000 por abatir al rival, +1500 si es a la cabeza (la cabeza asoma sobre el parapeto del campanario). HUD con RIVAL 0/1, reloj y puntos; avisos de "¡TE HA VISTO!", "¡BAJA A BUSCARTE!" y feed de eventos.
+- Panel final **¡DUELO GANADO!** o **DERROTA** con rival abatido, puntos, precision y REINTENTAR / MENU.
 
 ### MISIONES SIGILOSAS (v0.8, estilo Hitman / Silent Assassin)
 
@@ -47,6 +57,7 @@ El boton **1 JUGADOR** lanza el modo FPS de francotiradores contra bots en una p
   - `diorama.gd`: escena 3D en capas del menu, animacion ambiental y efectos de disparo.
   - `arena.gd`: escenario 3D del modo 1 jugador (plaza de carton, coberturas, bots que patrullan y disparan, trazadoras y efectos).
   - `stealth.gd`: villa-jardin y logica de las misiones sigilosas (objetivos, guardias, civiles, sospecha, alarma, escondites, extraccion y valoracion).
+  - `duel.gd`: pueblo grande del duelo 1v1 (casas, iglesia con campanario, plaza y calles), rival francotirador con IA de campanario/caza y efectos de laser, brillo y trazadoras.
   - `game.gd`: logica FPS (movimiento y colision, joystick, apuntado, mira, disparo con dispersion, vida regenerable, feed de bajas, medallas, HUD y fin de ronda).
   - `main.gd`: menu, interfaz dibujada a medida (logotipo, panel, botones, marcador), audio y cambio de escena.
   - `shaders/`: carton con contorno tipo dibujo, recortes, silueta de tinta y mascara de mira.
@@ -77,10 +88,11 @@ Argumentos utiles despues de `--` (solo para pruebas):
 - `--screenshot=ruta.png --shot-frame=20`: guarda una captura y sale.
 - `--qa --qa-shot --qa-step=0.135 --shot-frame=16`: congela la animacion y dispara en el fotograma 10.
 - `--qa --qa-toast=1 --shot-frame=26`: muestra el aviso de un modo (1 = DUELO LAN, 2 = FFA LAN).
-- `--qa-click-play --shot-frame=13`: pulsa con un clic simulado el boton principal del menu (abre MISIONES SIGILOSAS).
+- `--qa-click-play --shot-frame=13`: pulsa con un clic simulado el boton 1 JUGADOR del menu (abre el campo de tiro).
 - `--qa-missions --shot-frame=24`: muestra el tablero de seleccion de expedientes.
 - `--qa-mission=N` (0, 1 o 2) elige el expediente para las pruebas `stealth*`.
 - `--qa-game=stealth*` con `--qa-mission=N`: estados de prueba de las misiones: `stealth`, `stealth_target`, `stealth_object`, `stealth_hide`, `stealth_alert`, `stealth_extract`, `stealth_end`, `stealth_live` (IA real: patrulla, detecta, alarma y dispara). Combinables con `--qa-fire` para disparar en el fotograma 14 y con `--shot-frame=N` para capturas.
+- `--qa-game=duel* --shot-frame=N`: estados de prueba del duelo: `duel`, `duel_enemy`, `duel_scope`, `duel_aim` (rival apuntando con laser), `duel_hit` (con `--qa-fire` para abatir de cabeza), `duel_hunt` (rival en el suelo), `duel_end`, `duel_lose`; en vivo: `duel_live` (campanario: otea, apunta y dispara), `duel_hunt_live` (rival en el suelo), `duel_hunt_path` (rival baja del campanario y recorre el grafo de calles).
 - `--qa-game=<tipo> --shot-frame=N`: abre la partida en un estado de prueba: `bots`, `near`, `scope`, `hit`, `head`, `scopehit`, `endwin`, `endlose`, `down`, `novm`, `empty`, `drag`, `move` (joystick izquierdo simulado; imprime la posicion a los fotogramas 55, 100 y 140), `cover` (jugador junto al borde de un muro: agachado y arrimado), `lookleft`, `lookright`, `lookback` (vistas a los lados y atras), `botback` (bot de espaldas), `live` (piloto automatico), `livelose` (bots que te eliminan).
 - `--qa-game=hit --qa-fire --shot-frame=19`: dispara en el fotograma 14 (util con `hit`, `head`, `scopehit`).
 - `--qa-game=live` (o `livelose`): prueba automatica sin ventana (con `--headless --fixed-fps 30 --quit-after N`) que juega, gana/pierde, reinicia y vuelve al menu.

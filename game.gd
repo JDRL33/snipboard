@@ -9,6 +9,7 @@ signal next_mission_requested(mission_idx: int)
 const ArtScript = preload("res://art.gd")
 const ArenaScript = preload("res://arena.gd")
 const StealthScript = preload("res://stealth.gd")
+const DuelScript = preload("res://duel.gd")
 const ScopeShader = preload("res://shaders/scope.gdshader")
 
 const TARGET_KILLS := 6
@@ -30,7 +31,9 @@ var sfx_play := Callable()
 # Modo campaña sigilosa (Hitman). -1 = campo de tiro clásico.
 var mission_idx := -1
 var _is_mission := false
+var _is_duel := false
 var _mission_result: Dictionary = {}
+var _progress_caps: Array = []
 
 # Estado de la partida
 var _yaw := 0.0
@@ -154,6 +157,9 @@ func _ready() -> void:
 		_is_mission = true
 		arena = StealthScript.new()
 		arena.mission_idx = mission_idx
+	elif mission_idx == -2:
+		_is_duel = true
+		arena = DuelScript.new()
 	else:
 		arena = ArenaScript.new()
 	arena.name = "Arena"
@@ -163,6 +169,8 @@ func _ready() -> void:
 	arena.bot_fired.connect(_on_bot_fired)
 	if _is_mission:
 		arena.mission_event.connect(_on_mission_event)
+	elif _is_duel:
+		arena.mission_event.connect(_on_duel_event)
 	_build_hud()
 	reset_round()
 
@@ -178,7 +186,7 @@ func reset_round() -> void:
 	_score = 0
 	_shots = 0
 	_hits = 0
-	_time_left = ROUND_TIME
+	_time_left = float(DuelScript.ROUND_TIME) if _is_duel else ROUND_TIME
 	_ammo = MAG_SIZE
 	_reloading = 0.0
 	_reload_wait = 0.0
@@ -221,6 +229,11 @@ func reset_round() -> void:
 		_pitch = BASE_PITCH
 		if _hint:
 			_hint.text = "MOVER: IZQUIERDA / WASD   ·   APUNTAR: DERECHA   ·   LOS ARBUSTOS TE OCULTAN   ·   DISPARA SOLO CON VENTAJA"
+	elif _is_duel:
+		_yaw = float(arena.player_yaw)
+		_pitch = BASE_PITCH
+		if _hint:
+			_hint.text = "MOVER: IZQUIERDA / WASD   ·   APUNTAR: DERECHA   ·   EL BRILLO DELATA SU MIRA   ·   CÚBRETE Y DISPARA"
 	if _scope_rect:
 		_scope_rect.visible = false
 		_scope_rect.modulate.a = 0.0
@@ -237,6 +250,8 @@ func reset_round() -> void:
 	# HUD clásico vs HUD de misión
 	if _progress_card:
 		_progress_card.visible = not _is_mission
+	if not _progress_caps.is_empty():
+		_progress_caps[0].text = "RIVAL" if _is_duel else "BAJAS"
 	if _m_card:
 		_m_card.visible = _is_mission
 	if _m_intel:
@@ -255,6 +270,8 @@ func reset_round() -> void:
 		if _is_mission:
 			var minfo: Dictionary = arena.mission_info()
 			_show_banner("%s  ·  %s" % [str(minfo.code), str(minfo.title)], ArtScript.MUSTARD)
+		elif _is_duel:
+			_show_banner("DUELO SNIPER  ·  PUEBLO", ArtScript.MUSTARD)
 		else:
 			_show_banner("¡A POR ELLOS!", ArtScript.MUSTARD)
 		if not _hint_shown and _hint:
@@ -340,6 +357,28 @@ func _show_end() -> void:
 			_end_next.visible = win and int(res.mission_idx) < StealthScript.MISSIONS.size() - 1
 		_end_again.text = "REINTENTAR" if not win else "OTRA VEZ"
 		_end_again.custom_minimum_size = Vector2(210, 70)
+	elif _is_duel:
+		_end_cap.text = "DUELO SNIPER  ·  PUEBLO"
+		_end_title.add_theme_font_size_override("font_size", 66)
+		_end_sub.add_theme_font_size_override("font_size", 20)
+		if not _end_stat_caps.is_empty():
+			_end_stat_caps[0].text = "RIVAL"
+			_end_stat_caps[1].text = "PUNTOS"
+			_end_stat_caps[2].text = "PRECISIÓN"
+		_end_title.text = "¡DUELO GANADO!" if _end_win else "DERROTA"
+		_end_title.add_theme_color_override("font_color", ArtScript.TEAL_DARK if _end_win else ArtScript.RED)
+		if _end_win:
+			_end_sub.text = "¡Rival abatido! El pueblo es tuyo, francotirador."
+		else:
+			_end_sub.text = _end_reason if _end_reason != "" else "El francotirador te abatió."
+		_end_bajas.text = "%d / 1" % _kills
+		_end_puntos.text = "%04d" % _score
+		_end_precision.text = "%d%%" % acc
+		if _end_next:
+			_end_next.visible = false
+		_end_again.text = "REINTENTAR"
+		if _end_tip:
+			_end_tip.text = "CONSEJO: CÚBRETE TRAS MUROS Y CAJAS · EL BRILLO EN EL CAMPANARIO DELATA SU MIRA"
 	else:
 		_end_title.add_theme_font_size_override("font_size", 78)
 		_end_sub.add_theme_font_size_override("font_size", 21)
@@ -536,6 +575,12 @@ func _try_shoot() -> void:
 				_show_medal("BAJA COLATERAL  ·  LA VALORACIÓN BAJA", false)
 			_update_hud()
 			_update_mission_hud()
+		elif _is_duel:
+			_kills = 1
+			_score += pts
+			_on_kill_fx(pts, bool(res.headshot), str(res.get("name", "FRANCOTIRADOR RIVAL")))
+			_update_hud()
+			_finish(true)
 		else:
 			_kills += 1
 			_score += pts
@@ -592,7 +637,7 @@ func _on_bot_fired(hit: bool, _origin: Vector3) -> void:
 	_play_sfx("hit", -4.0)
 	_update_hud()
 	if _hp <= 0:
-		_finish(false, "Los guardias te abatieron." if _is_mission else "Te alcanzaron demasiadas veces.")
+		_finish(false, "Los guardias te abatieron." if _is_mission else ("El francotirador te abatió." if _is_duel else "Te alcanzaron demasiadas veces."))
 
 
 func _on_mission_event(kind: String, text: String) -> void:
@@ -615,6 +660,25 @@ func _on_mission_event(kind: String, text: String) -> void:
 		"collateral", "body", "hide", "info":
 			_add_feed(text, kind == "hide")
 			_update_mission_hud()
+
+
+func _on_duel_event(kind: String, text: String) -> void:
+	if not _is_duel:
+		return
+	if _qa_mode:
+		print("QA duel event: %s | %s" % [kind, text])
+	match kind:
+		"spotted":
+			_add_feed(text, false)
+			if float(arena.enemy_aim_progress()) > 0.0 or str(arena.enemy_state_kind()) == "aim":
+				_show_banner("¡TE HA VISTO!", ArtScript.RED)
+		"hunt":
+			_show_banner("¡BAJA A BUSCARTE!", ArtScript.MUSTARD)
+			_add_feed(text, false)
+		"perch":
+			_add_feed(text, false)
+		"win":
+			_add_feed(text, true)
 
 
 func _damage_flash() -> void:
@@ -659,7 +723,7 @@ func _process(delta: float) -> void:
 		if _is_mission:
 			_update_mission_hud()
 		if _time_left <= 0.0:
-			_finish(false, "Se agotó el tiempo." if _is_mission else "Se acabó el tiempo.")
+			_finish(false, "Se agotó el tiempo." if _is_mission else ("Se agotó el tiempo. El rival sigue en el campanario." if _is_duel else "Se acabó el tiempo."))
 		# Regeneracion lenta de vida si no te han dado en un rato
 		if _hp < MAX_HP:
 			_regen_t += delta
@@ -944,7 +1008,7 @@ func _build_hud() -> void:
 	prow.add_theme_constant_override("separation", 14)
 	prow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_progress_card.add_child(prow)
-	_kills_label = _stat_col(prow, "BAJAS", "0 / 6", 34)
+	_kills_label = _stat_col(prow, "BAJAS", "0 / 6", 34, _progress_caps)
 	_col_sep(prow)
 	_time_label = _stat_col(prow, "TIEMPO", "01:30", 34)
 	_col_sep(prow)
@@ -1336,7 +1400,7 @@ func _on_next_pressed() -> void:
 
 func _update_hud() -> void:
 	if _kills_label:
-		_kills_label.text = "%d / %d" % [_kills, TARGET_KILLS]
+		_kills_label.text = ("%d / 1" % _kills) if _is_duel else ("%d / %d" % [_kills, TARGET_KILLS])
 	if _score_label:
 		_score_label.text = "%04d" % _score
 	if _ammo_label:
@@ -1469,6 +1533,53 @@ func qa_prepare(kind: String) -> void:
 	_ammo = MAG_SIZE
 	if _banner:
 		_banner.visible = false
+	if kind.begins_with("duel"):
+		arena.qa_setup(kind)
+		_yaw = float(arena.player_yaw)
+		_pitch = BASE_PITCH
+		_apply_cam()
+		var dqt: Vector3 = arena.qa_aim_target
+		if dqt != Vector3.INF:
+			_aim_at(dqt)
+		if kind == "duel_scope":
+			_scoped = true
+			_scope_amt = 1.0
+			arena.set_zoom(1.0)
+			arena.set_viewmodel_visible(false)
+		if kind == "duel_live" or kind == "duel_hunt_live" or kind == "duel_hunt_path":
+			arena.qa_freeze = false
+			arena.bots_enabled = true
+			arena.qa_debug = true
+			if kind == "duel_live":
+				_qa_live = true
+		if kind == "duel_end":
+			_kills = 1
+			_score = 1500
+			_shots = 3
+			_hits = 1
+			_time_left = 96.0
+			_hp = 2
+			_update_hud()
+			_round_active = false
+			_ended = true
+			_end_win = true
+			_end_reason = ""
+			_show_end()
+		elif kind == "duel_lose":
+			_hp = 0
+			_kills = 0
+			_score = 0
+			_shots = 2
+			_hits = 0
+			_time_left = 71.0
+			_update_hud()
+			_round_active = false
+			_ended = true
+			_end_win = false
+			_end_reason = "El francotirador te abatió."
+			_show_end()
+		_update_time_hud()
+		return
 	if kind.begins_with("stealth"):
 		arena.qa_setup("stealth" if kind == "stealth_up" else kind)
 		if kind == "stealth_live":

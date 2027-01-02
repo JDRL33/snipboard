@@ -223,7 +223,8 @@ func _process(delta: float) -> void:
 	if _qa_mode and _qa_missions and _frame == 8:
 		_show_missions(true)
 	if _qa_mode and _qa_game != "" and _frame == 10:
-		_start_game(_qa_mission if _qa_game.begins_with("stealth") else -1)
+		var qmode: int = -2 if _qa_game.begins_with("duel") else (_qa_mission if _qa_game.begins_with("stealth") else -1)
+		_start_game(qmode)
 		_game.qa_prepare(_qa_game)
 	if _qa_fire and _game != null and not _qa_fired and _frame == 14:
 		_qa_fired = true
@@ -288,7 +289,7 @@ func _process(delta: float) -> void:
 			var evm := InputEventMouseButton.new()
 			evm.button_index = MOUSE_BUTTON_LEFT
 			evm.pressed = pressed
-			evm.position = Vector2(289.0, 456.0)
+			evm.position = Vector2(289.0, 428.0)
 			evm.global_position = evm.position
 			get_viewport().push_input(evm)
 	if _qa_next and not _qa_next_done and _game != null and _game._is_mission and _game._ended:
@@ -404,36 +405,39 @@ func _build_panel(root: Control) -> void:
 	ribbon.ink = ArtScript.INK
 	ribbon.fg = Color("fff3dc")
 	ribbon.font_size = 23
-	ribbon.position = Vector2(40, 318)
-	ribbon.size = Vector2(408, 46)
-	ribbon.pivot_offset = Vector2(24, 23)
+	ribbon.position = Vector2(40, 310)
+	ribbon.size = Vector2(408, 44)
+	ribbon.pivot_offset = Vector2(24, 22)
 	ribbon.rotation_degrees = -3.0
 	ribbon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel.add_child(ribbon)
 
 	# Botones de modo
 	var box := VBoxContainer.new()
-	box.position = Vector2(30, 392)
-	box.size = Vector2(466, 250)
-	box.add_theme_constant_override("separation", 10)
+	box.position = Vector2(30, 370)
+	box.size = Vector2(466, 264)
+	box.add_theme_constant_override("separation", 7)
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel.add_child(box)
 
-	var b_missions: Button = _menu_button("MISIONES SIGILOSAS", "3 EXPEDIENTES", ArtScript.RED, Color("fff3dc"), 82, 36, false)
+	var b_duel_solo: Button = _menu_button("DUELO SNIPER", "1 VS 1 · PUEBLO", ArtScript.RED, Color("fff3dc"), 72, 38, false, 466.0, 17)
+	b_duel_solo.pressed.connect(_on_menu_pressed.bind(1))
+	box.add_child(b_duel_solo)
+	var b_missions: Button = _menu_button("MISIONES SIGILOSAS", "3 EXPEDIENTES", ArtScript.MUSTARD, ArtScript.INK, 60, 27, true, 466.0, 13)
 	b_missions.pressed.connect(_on_menu_pressed.bind(0))
 	box.add_child(b_missions)
-	var b_play: Button = _menu_button("1 JUGADOR", "CAMPO DE TIRO", ArtScript.TEAL, Color("fff3dc"), 66, 32, false)
-	b_play.pressed.connect(_on_menu_pressed.bind(1))
+	var b_play: Button = _menu_button("1 JUGADOR", "CAMPO DE TIRO", ArtScript.TEAL, Color("fff3dc"), 56, 29, false, 466.0, 15)
+	b_play.pressed.connect(_on_menu_pressed.bind(2))
 	box.add_child(b_play)
 	var lan_row := HBoxContainer.new()
 	lan_row.add_theme_constant_override("separation", 10)
 	lan_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(lan_row)
-	var b_duel: Button = _menu_button("DUELO LAN", "", ArtScript.MUSTARD, ArtScript.INK, 64, 26, true, 228.0)
-	b_duel.pressed.connect(_on_menu_pressed.bind(2))
+	var b_duel: Button = _menu_button("DUELO LAN", "", Color("8a5f36"), Color("fff3dc"), 52, 24, false, 228.0)
+	b_duel.pressed.connect(_on_menu_pressed.bind(3))
 	lan_row.add_child(b_duel)
-	var b_ffa: Button = _menu_button("FFA LAN", "", Color("3f8a86"), ArtScript.INK, 64, 26, true, 228.0)
-	b_ffa.pressed.connect(_on_menu_pressed.bind(3))
+	var b_ffa: Button = _menu_button("FFA LAN", "", Color("3f8a86"), ArtScript.INK, 52, 24, true, 228.0)
+	b_ffa.pressed.connect(_on_menu_pressed.bind(4))
 	lan_row.add_child(b_ffa)
 
 	# Pie del panel
@@ -442,7 +446,7 @@ func _build_panel(root: Control) -> void:
 	foot.size = Vector2(462, 20)
 	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel.add_child(foot)
-	var foot_l: Label = art.label("v0.8  ·  WEB", 14, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.66))
+	var foot_l: Label = art.label("v0.9  ·  WEB", 14, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.66))
 	foot_l.add_theme_font_override("font", art.spaced_font("ui", 2))
 	foot_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	foot.add_child(foot_l)
@@ -452,28 +456,28 @@ func _build_panel(root: Control) -> void:
 	foot.add_child(foot_r)
 
 
-func _menu_button(title: String, caption: String, bg: Color, fg: Color, height: float, font_size: int, dark_text: bool, width: float = 466.0) -> Button:
+func _menu_button(title: String, caption: String, bg: Color, fg: Color, height: float, font_size: int, dark_text: bool, width: float = 466.0, cap_size: int = 16) -> Button:
 	var b: Button = art.button(title, bg, fg, font_size, "display", Vector2(width, height))
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT if caption != "" else HORIZONTAL_ALIGNMENT_CENTER
 	b.mouse_default_cursor_shape = Control.CURSOR_ARROW
 	for slot in ["normal", "hover", "pressed", "disabled"]:
 		var sb: StyleBoxFlat = b.get_theme_stylebox(slot, "Button")
 		if sb:
-			sb.content_margin_left = 30.0 if caption != "" else 8.0
-			sb.content_margin_right = 30.0 if caption != "" else 8.0
-			sb.content_margin_top = 6.0
-			sb.content_margin_bottom = 10.0
+			sb.content_margin_left = 26.0 if caption != "" else 8.0
+			sb.content_margin_right = 26.0 if caption != "" else 8.0
+			sb.content_margin_top = 3.0 if font_size > 30 else 2.0
+			sb.content_margin_bottom = 7.0 if font_size > 30 else 4.0
 	if dark_text:
 		b.add_theme_constant_override("outline_size", 0)
 		b.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
 	if caption == "":
 		return b
-	var cap: Label = art.label(caption, 17, Color(fg.r, fg.g, fg.b, 0.86 if not dark_text else 0.78), "ui")
+	var cap: Label = art.label(caption, cap_size, Color(fg.r, fg.g, fg.b, 0.88 if not dark_text else 0.78), "ui")
 	cap.add_theme_font_override("font", art.spaced_font("ui", 1))
 	cap.set_anchors_preset(Control.PRESET_FULL_RECT)
-	cap.offset_right = -28.0
-	cap.offset_top = 0.0
-	cap.offset_bottom = -2.0
+	cap.offset_right = -24.0
+	cap.offset_top = 2.0
+	cap.offset_bottom = -4.0
 	cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	cap.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	if dark_text:
@@ -482,7 +486,7 @@ func _menu_button(title: String, caption: String, bg: Color, fg: Color, height: 
 	if not dark_text:
 		# pequeno contorno para que el texto pequeno se lea sobre el color
 		cap.add_theme_color_override("font_outline_color", Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.55))
-		cap.add_theme_constant_override("outline_size", 5)
+		cap.add_theme_constant_override("outline_size", 4)
 	b.add_child(cap)
 	return b
 
@@ -682,9 +686,14 @@ func _on_menu_pressed(idx: int) -> void:
 		_show_missions(true)
 		return
 	if idx == 1:
+		if _toast:
+			_toast.visible = false
+		_start_game(-2)
+		return
+	if idx == 2:
 		_start_game(-1)
 		return
-	_show_toast(idx - 1)
+	_show_toast(idx - 2)
 
 
 # ================================================================== PARTIDA (1 JUGADOR)
