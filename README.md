@@ -3,13 +3,23 @@
 Juego de sniper 3D en primera persona, con todo el mundo hecho de carton, para Android en horizontal.
 Misiones de sigilo estilo Hitman / Silent Assassin, campo de tiro contra bots y multijugador LAN (Duelo 1v1 y FFA 4, proximamente).
 
-**Estado actual: v0.9 · jugable en el navegador (GitHub Pages).**
+**Estado actual: v1.0 · jugable en el navegador (GitHub Pages).**
 
 **Jugar en el navegador:** https://jdrl33.github.io/snipboard/ (se actualiza solo en cada push; no hace falta instalar nada). En movil, gira el telefono en horizontal; en PC se juega con raton y teclado (WASD, clic para apuntar/disparar, clic derecho o Z para la mira).
 
  La web y el APK abren el menu principal (diorama de carton animado con franco, diana, lata, molino, nubes y sol de papel; toca la pantalla o pulsa espacio para disparar a la diana).
 
-### DUELO SNIPER (v0.9, 1 vs 1 en un pueblo de cartón)
+### NUEVO EN v1.0
+
+- **MODO HISTORIA (6 misiones en 3 actos)**: sustituye al tablero de expedientes por una campaña con tablero de capitulos y bloqueo progresivo (se desbloquea la siguiente mision al superarla). Seis localizaciones distintas con paletas y decorado propios: Villa Carton (atardecer), Villa Carton de noche, Invernadero Real, Puerto de Carton, Museo de Carton y Azotea del Archivo. Cada mision tiene objetivo, ruta del objetivo, guardias extra, informe de inteligencia y nota final (rango y mejor puntuacion guardados).
+- **CINEMATICAS estilo AAA**: cada mision arranca con una secuencia de 3 planos de camara con franjas de cine (letterbox), tarjeta de titulo del acto, subtitulos con efecto maquina de escribir y boton SALTAR. Se pueden desactivar en Opciones.
+- **SELECCION DE PERSONAJES**: 6 agentes de carton (KRAFT, POLAR, RUBI, MOSTAZA, NOCHE, HUESO) con vista previa dibujada, titulo, descripcion y paleta de rifle y traje aplicada en todos los modos.
+- **SELECCION DE MAPAS EN DUELO**: PUEBLO (clasico), PUERTO (muelles, contenedores, gruas, farolas) y DESIERTO (cactus, rocas, dunas). Cada mapa cambia cielo, ambiente, suelo, casas y decorado, con la misma mecanica 1 vs 1.
+- **MENU DE PAUSA con pestana de OPCIONES**: boton II / ESC / P durante la partida (o de la HUD). Pestana PAUSA con controles, reanudar, reiniciar y salir. Pestana OPCIONES con sensibilidad, sensibilidad de mira, campo de vision, volumen general, musica y efectos, invertir eje Y, vibracion, aviso laser, cinematicas, dificultad y personaje. Todo se guarda automaticamente (`user://snipboard.cfg`).
+- **Balas contra paredes**: los disparos del jugador y de los rivales se detienen en muros, cajas, barriles y arboles con impacto de carton (agujero, astillas y destello); ya no atraviesan coberturas. Las trazadoras tambien se cortan en la pared.
+- **Opciones tambien en el menu principal** (setas y sliders en tarjeta OPCIONES).
+
+### DUELO SNIPER (1 vs 1, 3 mapas de cartón)
 
 El boton principal **DUELO SNIPER** lanza un duelo 1 contra 1 en un pueblo de carton mucho mas grande que la plaza (92 x 90 m): 12 casas con ventanas y puertas, iglesia con campanario y reloj, plaza con fuente, pozo, puestos, carros, muros bajos, cajas, barriles, farolas, arboles y calles con grafo de navegacion.
 
@@ -58,7 +68,10 @@ El boton **1 JUGADOR** lanza el modo FPS de francotiradores contra bots en una p
   - `arena.gd`: escenario 3D del modo 1 jugador (plaza de carton, coberturas, bots que patrullan y disparan, trazadoras y efectos).
   - `stealth.gd`: villa-jardin y logica de las misiones sigilosas (objetivos, guardias, civiles, sospecha, alarma, escondites, extraccion y valoracion).
   - `duel.gd`: pueblo grande del duelo 1v1 (casas, iglesia con campanario, plaza y calles), rival francotirador con IA de campanario/caza y efectos de laser, brillo y trazadoras.
-  - `game.gd`: logica FPS (movimiento y colision, joystick, apuntado, mira, disparo con dispersion, vida regenerable, feed de bajas, medallas, HUD y fin de ronda).
+  - `story.gd`: datos de la campana (localizaciones, actos, 6 misiones y cinematicas).
+  - `settings.gd`: ajustes persistentes (autoload Settings) y progreso de la historia.
+  - `characters.gd`: los 6 agentes seleccionables y sus paletas.
+  - `game.gd`: logica FPS (movimiento y colision, joystick, apuntado, mira, disparo con dispersion, vida regenerable, feed de bajas, medallas, HUD, pausa/opciones, cinematicas y fin de ronda).
   - `main.gd`: menu, interfaz dibujada a medida (logotipo, panel, botones, marcador), audio y cambio de escena.
   - `shaders/`: carton con contorno tipo dibujo, recortes, silueta de tinta y mascara de mira.
   - `assets/`: fuentes (Luckiest Guy, Russo One) y efectos de sonido generados por codigo.
@@ -96,3 +109,11 @@ Argumentos utiles despues de `--` (solo para pruebas):
 - `--qa-game=<tipo> --shot-frame=N`: abre la partida en un estado de prueba: `bots`, `near`, `scope`, `hit`, `head`, `scopehit`, `endwin`, `endlose`, `down`, `novm`, `empty`, `drag`, `move` (joystick izquierdo simulado; imprime la posicion a los fotogramas 55, 100 y 140), `cover` (jugador junto al borde de un muro: agachado y arrimado), `lookleft`, `lookright`, `lookback` (vistas a los lados y atras), `botback` (bot de espaldas), `live` (piloto automatico), `livelose` (bots que te eliminan).
 - `--qa-game=hit --qa-fire --shot-frame=19`: dispara en el fotograma 14 (util con `hit`, `head`, `scopehit`).
 - `--qa-game=live` (o `livelose`): prueba automatica sin ventana (con `--headless --fixed-fps 30 --quit-after N`) que juega, gana/pierde, reinicia y vuelve al menu.
+- `--qa-story --shot-frame=N`: abre el tablero de la campana (modo historia).
+- `--qa-characters --shot-frame=N`: abre la seleccion de personajes.
+- `--qa-duelmaps --shot-frame=N`: abre la seleccion de mapas de duelo.
+- `--qa-options --shot-frame=N`: abre las opciones del menu principal.
+- `--qa-map=N` (0 PUEBLO, 1 PUERTO, 2 DESIERTO) con `--qa-game=duel*`: elige mapa de duelo.
+- `--qa-pause` / `--qa-pause-options` con `--qa-game=<tipo>`: abre la pausa o su pestana de opciones.
+- `--qa-mission=N` (0..5) con `--qa-game=story*`: misiones de la campana; `story_cut` y `story_cut_dialogue` muestran las cinematicas; `story_mission` abre la mision jugable.
+- `--qa-game=duel_wall --shot-frame=20`: prueba headless de disparo contra pared (imprime el resultado del impacto).

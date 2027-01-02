@@ -10,6 +10,8 @@ const ArtScript = preload("res://art.gd")
 const ArenaScript = preload("res://arena.gd")
 const StealthScript = preload("res://stealth.gd")
 const DuelScript = preload("res://duel.gd")
+const CharactersScript = preload("res://characters.gd")
+const StoryScript = preload("res://story.gd")
 const ScopeShader = preload("res://shaders/scope.gdshader")
 
 const TARGET_KILLS := 6
@@ -149,10 +151,52 @@ var _end_tip: Label
 var _m_last_prompt_col := Color("fff3dc")
 var _extracted_qa := false
 var _qa_end_delay := 0.0
+var _paused := false
+var _pause_root: Control
+var _pause_tab := 0
+var _pause_tab_btns: Array = []
+var _pause_main_box: Control
+var _pause_opt_box: Control
+var _pause_title: Label
+var _pause_info: Label
+var _pause_agent: Label
+var _pause_btn: Button
+var _opt_sliders: Dictionary = {}
+var _opt_values: Dictionary = {}
+var _opt_buttons: Dictionary = {}
+var _story_mode := false
+var _cutscene_active := false
+var _cutscene_data: Array = []
+var _cutscene_shot := 0
+var _cutscene_t := 0.0
+var _cutscene_shot_t := 0.0
+var _cut_ui: Control
+var _cut_layer: CanvasLayer
+var _cut_bar_top: ColorRect
+var _cut_bar_bot: ColorRect
+var _cut_card: PanelContainer
+var _cut_chapter: Label
+var _cut_title: Label
+var _cut_location: Label
+var _cut_speaker: Label
+var _cut_line: Label
+var _cut_skip: Button
+var _cut_fade: ColorRect
+var _cut_vignette: TextureRect
+var _cut_char_art: Control
+var _story_recorded := false
+var _story_mission_order: Array = []
+var _cut_cam: Camera3D
+var _cut_was_bots := true
+var _pause_hud_btn: Button
+var story_mode := false
+var duel_map := -1
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	art = ArtScript.new()
+	_story_mode = story_mode and mission_idx >= 0
 	if mission_idx >= 0:
 		_is_mission = true
 		arena = StealthScript.new()
@@ -160,9 +204,11 @@ func _ready() -> void:
 	elif mission_idx == -2:
 		_is_duel = true
 		arena = DuelScript.new()
+		arena.duel_map = duel_map if duel_map >= 0 else int(Settings.duel_map)
 	else:
 		arena = ArenaScript.new()
 	arena.name = "Arena"
+	arena.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(arena)
 	arena.process_priority = 1
 	arena.bot_eliminated.connect(_on_bot_eliminated)
@@ -172,7 +218,11 @@ func _ready() -> void:
 	elif _is_duel:
 		arena.mission_event.connect(_on_duel_event)
 	_build_hud()
+	_build_pause()
+	_build_cutscene()
 	reset_round()
+	if _is_mission and _story_mode and not _qa_mode and Settings.story_cinematics:
+		_start_cutscene()
 
 
 # ================================================================== Ciclo de ronda
@@ -222,6 +272,12 @@ func reset_round() -> void:
 		_joy_indicator.active = false
 		_joy_indicator.queue_redraw()
 	arena.reset_round()
+	if _is_duel:
+		arena.bot_hit_chance = clampf(0.58 * Settings.difficulty_hit_mult(), 0.08, 0.88)
+	elif not _is_mission:
+		arena.bot_hit_chance = clampf(0.26 * Settings.difficulty_hit_mult(), 0.08, 0.6)
+	else:
+		arena.bot_hit_chance = clampf(0.24 * Settings.difficulty_hit_mult(), 0.06, 0.7)
 	_mission_result = {}
 	if _is_mission:
 		_time_left = float(arena.mission_time)
@@ -315,7 +371,15 @@ func _show_end() -> void:
 		_mission_result = res
 		var win: bool = bool(res.win)
 		var rating: String = str(res.rating)
+		if _story_mode and win and not _story_recorded:
+			_story_recorded = true
+			Settings.record_story(mission_idx, rating, int(res.score))
 		_end_cap.text = "%s  ·  %s" % [str(res.code), str(res.title)]
+		if _story_mode:
+			var sminfo: Dictionary = arena.mission_info()
+			var ch: Dictionary = StoryScript.chapter_of(mission_idx)
+			var locd: Dictionary = StoryScript.location_of(mission_idx)
+			_end_cap.text = "%s  ·  %s  ·  %s" % [str(ch.code), str(locd.name), str(res.title)]
 		_end_title.add_theme_font_size_override("font_size", 56)
 		_end_sub.add_theme_font_size_override("font_size", 19)
 		if not _end_stat_caps.is_empty():
@@ -358,7 +422,8 @@ func _show_end() -> void:
 		_end_again.text = "REINTENTAR" if not win else "OTRA VEZ"
 		_end_again.custom_minimum_size = Vector2(210, 70)
 	elif _is_duel:
-		_end_cap.text = "DUELO SNIPER  ·  PUEBLO"
+		var mname: String = str(arena.map_name()) if arena.has_method("map_name") else "PUEBLO"
+		_end_cap.text = "DUELO SNIPER  ·  %s" % mname
 		_end_title.add_theme_font_size_override("font_size", 66)
 		_end_sub.add_theme_font_size_override("font_size", 20)
 		if not _end_stat_caps.is_empty():
@@ -368,7 +433,7 @@ func _show_end() -> void:
 		_end_title.text = "¡DUELO GANADO!" if _end_win else "DERROTA"
 		_end_title.add_theme_color_override("font_color", ArtScript.TEAL_DARK if _end_win else ArtScript.RED)
 		if _end_win:
-			_end_sub.text = "¡Rival abatido! El pueblo es tuyo, francotirador."
+			_end_sub.text = "¡Rival abatido! El campo de %s es tuyo, francotirador." % mname
 		else:
 			_end_sub.text = _end_reason if _end_reason != "" else "El francotirador te abatió."
 		_end_bajas.text = "%d / 1" % _kills
@@ -413,6 +478,11 @@ func _play_sfx(sfx_name: String, db: float = 0.0) -> void:
 		sfx_play.call(sfx_name, db)
 
 
+func _vibrate(ms: int) -> void:
+	if Settings.vibration:
+		Input.vibrate_handheld(ms)
+
+
 func _show_banner(text: String, color: Color) -> void:
 	if _banner == null:
 		return
@@ -429,6 +499,19 @@ func _show_banner(text: String, color: Color) -> void:
 
 # ================================================================== Entrada
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_ESCAPE or event.keycode == KEY_P:
+			if _cutscene_active:
+				_end_cutscene()
+				return
+			if _paused:
+				_resume_game()
+				return
+			if _round_active and not _ended:
+				_open_pause()
+				return
+	if _paused or _cutscene_active:
+		return
 	if not _round_active or _ended:
 		return
 	if event is InputEventScreenTouch:
@@ -496,8 +579,6 @@ func _unhandled_input(event: InputEvent) -> void:
 				_toggle_scope()
 			KEY_R:
 				_start_reload()
-			KEY_ESCAPE:
-				_on_exit_pressed()
 
 
 func _joy_update(pos: Vector2) -> void:
@@ -520,9 +601,10 @@ func _joy_refresh() -> void:
 
 
 func _aim_by(rel: Vector2) -> void:
-	var factor: float = lerpf(1.0, 0.3, _scope_amt)
+	var factor: float = lerpf(1.0, float(Settings.scope_sensitivity), _scope_amt) * float(Settings.sensitivity)
 	_yaw = wrapf(_yaw - rel.x * 0.105 * factor, -180.0, 180.0)
-	_pitch = clampf(_pitch - rel.y * 0.082 * factor, PITCH_MIN, PITCH_MAX)
+	var inv: float = 1.0 if Settings.invert_y else -1.0
+	_pitch = clampf(_pitch + inv * rel.y * 0.082 * factor, PITCH_MIN, PITCH_MAX)
 
 
 func _toggle_scope() -> void:
@@ -590,7 +672,7 @@ func _try_shoot() -> void:
 			arena.max_active = 2 if _kills < 2 else 3
 			arena.spawn_delay = clampf(0.95 - 0.06 * float(_kills), 0.55, 1.0)
 			arena.roam_time = clampf(6.2 - 0.3 * float(_kills), 4.2, 6.2)
-			arena.bot_hit_chance = clampf(0.26 + 0.02 * float(_kills), 0.26, 0.40)
+			arena.bot_hit_chance = clampf((0.26 + 0.02 * float(_kills)) * Settings.difficulty_hit_mult(), 0.08, 0.62)
 			arena.bot_first_shot = clampf(1.55 - 0.06 * float(_kills), 1.15, 1.55)
 			if _kills >= TARGET_KILLS:
 				_finish(true)
@@ -634,6 +716,7 @@ func _on_bot_fired(hit: bool, _origin: Vector3) -> void:
 	_streak = 0
 	_shake = 1.0
 	_damage_flash()
+	_vibrate(90)
 	_play_sfx("hit", -4.0)
 	_update_hud()
 	if _hp <= 0:
@@ -690,12 +773,23 @@ func _damage_flash() -> void:
 
 
 func _on_exit_pressed() -> void:
+	if _paused:
+		_resume_game()
+	if _cutscene_active:
+		_cutscene_active = false
 	_play_sfx("click", -6.0)
 	emit_signal("exit_requested")
 
 
 # ================================================================== Proceso
 func _process(delta: float) -> void:
+	if _paused:
+		return
+	if _cutscene_active:
+		_update_cutscene(delta)
+		_cooldown = 0.0
+		_drag_t += delta
+		return
 	_t += delta
 	_cooldown = maxf(0.0, _cooldown - delta)
 	_kick = maxf(0.0, _kick - delta * 13.0)
@@ -843,6 +937,8 @@ func _update_move(delta: float) -> void:
 func _apply_cam() -> void:
 	if arena == null or arena.cam == null:
 		return
+	if _cutscene_active:
+		return
 	var sway_scale: float = 1.0 - 0.75 * _scope_amt
 	var sway_yaw: float = sin(_t * 0.7) * 0.22 * sway_scale
 	var sway_pitch: float = sin(_t * 0.9 + 1.0) * 0.14 * sway_scale
@@ -919,6 +1015,31 @@ func _build_hud() -> void:
 	art.full_rect(_root)
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(_root)
+
+	# Boton de pausa (siempre visible durante la partida)
+	_pause_hud_btn = Button.new()
+	_pause_hud_btn.text = "II  PAUSA"
+	_pause_hud_btn.focus_mode = Control.FOCUS_NONE
+	_pause_hud_btn.add_theme_font_override("font", art.spaced_font("ui", 1))
+	_pause_hud_btn.add_theme_font_size_override("font_size", 15)
+	for slot in ["normal", "hover", "pressed"]:
+		var psb: StyleBoxFlat = _chip_style(Color("fff3dc"), 14, 12.0, 6.0)
+		if slot == "hover":
+			psb.bg_color = Color("fffaf0")
+		elif slot == "pressed":
+			psb.bg_color = Color("f0dcb8")
+		_pause_hud_btn.add_theme_stylebox_override(slot, psb)
+	_pause_hud_btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		_pause_hud_btn.add_theme_color_override(c, ArtScript.INK)
+	_pause_hud_btn.anchor_left = 1.0
+	_pause_hud_btn.anchor_right = 1.0
+	_pause_hud_btn.offset_left = -164.0
+	_pause_hud_btn.offset_right = -24.0
+	_pause_hud_btn.offset_top = 20.0
+	_pause_hud_btn.offset_bottom = 58.0
+	_pause_hud_btn.pressed.connect(_open_pause)
+	_root.add_child(_pause_hud_btn)
 
 	# --- Mira telescopica (fondo) ---
 	_scope_mat = ShaderMaterial.new()
@@ -1533,6 +1654,19 @@ func qa_prepare(kind: String) -> void:
 	_ammo = MAG_SIZE
 	if _banner:
 		_banner.visible = false
+	if kind.begins_with("story_cut"):
+		_story_mode = true
+		_start_cutscene()
+		if kind == "story_cut_dialogue":
+			_cut_apply_shot(1)
+			_cutscene_t = 0.4
+			_cut_scene_update_camera()
+		return
+	if kind == "pause" or kind == "options":
+		_open_pause()
+		if kind == "options":
+			_pause_show_tab(1)
+		return
 	if kind.begins_with("duel"):
 		arena.qa_setup(kind)
 		_yaw = float(arena.player_yaw)
@@ -1578,6 +1712,9 @@ func qa_prepare(kind: String) -> void:
 			_end_win = false
 			_end_reason = "El francotirador te abatió."
 			_show_end()
+		if kind == "duel_wall":
+			var wr: Dictionary = arena.player_fire(0.0)
+			print("QA WALL result=", wr, " enemy_alive=", arena.enemy_alive)
 		_update_time_hud()
 		return
 	if kind.begins_with("stealth"):
@@ -1928,3 +2065,619 @@ class SuspicionBar extends Control:
 			sb.border_color = border
 			sb.set_border_width_all(int(ceil(bw)))
 		draw_style_box(sb, rect)
+
+
+
+# ================================================================== PAUSA Y OPCIONES
+func _build_pause() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 9
+	layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(layer)
+	_pause_root = Control.new()
+	_pause_root.name = "PauseOverlay"
+	art.full_rect(_pause_root)
+	_pause_root.visible = false
+	layer.add_child(_pause_root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.08, 0.05, 0.02, 0.72)
+	art.full_rect(dim)
+	_pause_root.add_child(dim)
+
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _card_style(Color("fff3dc"), 5, 28, 28.0, 18.0))
+	_place(panel, 0.5, 0.5, 0.5, 0.5, -470.0, -305.0, 470.0, 305.0)
+	_pause_root.add_child(panel)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 10)
+	panel.add_child(col)
+
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 14)
+	col.add_child(head)
+	_pause_title = art.label("PAUSA", 46, ArtScript.INK, "display")
+	_pause_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	head.add_child(_pause_title)
+	var t1: Button = art.button("PAUSA", ArtScript.RED, Color("fff3dc"), 22, "display", Vector2(150, 46))
+	t1.pressed.connect(_pause_show_tab.bind(0))
+	head.add_child(t1)
+	_pause_tab_btns.append(t1)
+	var t2: Button = art.button("OPCIONES", ArtScript.TEAL, Color("fff3dc"), 22, "display", Vector2(180, 46))
+	t2.pressed.connect(_pause_show_tab.bind(1))
+	head.add_child(t2)
+	_pause_tab_btns.append(t2)
+	var hsp := Control.new()
+	hsp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(hsp)
+	_pause_agent = art.label("AGENTE  ·  KRAFT", 15, ArtScript.INK, "ui")
+	_pause_agent.add_theme_font_override("font", art.spaced_font("ui", 1))
+	_pause_agent.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_pause_agent.add_theme_stylebox_override("normal", _chip_style(Color("f0dcb8"), 10, 12.0, 4.0))
+	head.add_child(_pause_agent)
+
+	var rule := ColorRect.new()
+	rule.color = Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.22)
+	rule.custom_minimum_size = Vector2(0, 3)
+	col.add_child(rule)
+
+	var box := VBoxContainer.new()
+	box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation", 8)
+	col.add_child(box)
+
+	# Pestana PAUSA
+	_pause_main_box = VBoxContainer.new()
+	_pause_main_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_pause_main_box.add_theme_constant_override("separation", 12)
+	box.add_child(_pause_main_box)
+	_pause_info = art.label("", 18, ArtScript.INK_SOFT, "ui")
+	_pause_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_pause_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pause_main_box.add_child(_pause_info)
+	var pc := PanelContainer.new()
+	pc.add_theme_stylebox_override("panel", _card_style(Color("f7e6c6"), 3, 16, 16.0, 12.0))
+	pc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_pause_main_box.add_child(pc)
+	var pcc := VBoxContainer.new()
+	pcc.alignment = BoxContainer.ALIGNMENT_CENTER
+	pcc.add_theme_constant_override("separation", 10)
+	pc.add_child(pcc)
+	var ctitle: Label = art.label("CONTROLES", 15, ArtScript.INK_SOFT, "ui")
+	ctitle.add_theme_font_override("font", art.spaced_font("ui", 1))
+	ctitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pcc.add_child(ctitle)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 28)
+	grid.add_theme_constant_override("v_separation", 4)
+	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	pcc.add_child(grid)
+	var crows: Array = [
+		["MOVER", "WASD  ·  JOYSTICK"],
+		["APUNTAR", "RATÓN  ·  ARRASTRAR"],
+		["DISPARAR", "ESPACIO  ·  BOTÓN"],
+		["MIRA", "Z  ·  BOTÓN MIRA"],
+		["RECARGAR", "R  ·  BOTÓN RECARGA"],
+		["PAUSA", "ESC  ·  P  ·  BOTÓN II"],
+	]
+	for cr in crows:
+		var cl: Label = art.label(str(cr[0]), 14, ArtScript.INK, "ui")
+		cl.add_theme_font_override("font", art.spaced_font("ui", 1))
+		grid.add_child(cl)
+		var cv: Label = art.label(str(cr[1]), 14, ArtScript.INK_SOFT, "ui")
+		grid.add_child(cv)
+	var btn_row := HBoxContainer.new()
+	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	btn_row.add_theme_constant_override("separation", 16)
+	_pause_main_box.add_child(btn_row)
+	var b_res: Button = art.button("REANUDAR", ArtScript.TEAL, Color("fff3dc"), 32, "display", Vector2(260, 68))
+	b_res.pressed.connect(_resume_game)
+	btn_row.add_child(b_res)
+	var b_rst: Button = art.button("REINICIAR", ArtScript.MUSTARD, ArtScript.INK, 32, "display", Vector2(240, 68))
+	b_rst.add_theme_constant_override("outline_size", 0)
+	b_rst.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
+	b_rst.pressed.connect(_pause_restart)
+	btn_row.add_child(b_rst)
+	var b_out: Button = art.button("SALIR AL MENÚ", ArtScript.RED, Color("fff3dc"), 30, "display", Vector2(280, 68))
+	b_out.pressed.connect(_pause_menu)
+	btn_row.add_child(b_out)
+	var tip: Label = art.label("CONSEJO: AJUSTA SENSIBILIDAD Y VOLUMEN EN LA PESTAÑA OPCIONES", 13, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.62), "ui")
+	tip.add_theme_font_override("font", art.spaced_font("ui", 1))
+	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pause_main_box.add_child(tip)
+
+	# Pestana OPCIONES
+	_pause_opt_box = HBoxContainer.new()
+	_pause_opt_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_pause_opt_box.add_theme_constant_override("separation", 26)
+	_pause_opt_box.visible = false
+	box.add_child(_pause_opt_box)
+	var col_l := VBoxContainer.new()
+	col_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col_l.add_theme_constant_override("separation", 8)
+	_pause_opt_box.add_child(col_l)
+	var col_r := VBoxContainer.new()
+	col_r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col_r.add_theme_constant_override("separation", 8)
+	_pause_opt_box.add_child(col_r)
+	var cap_l: Label = _opt_caption("CONTROLES Y AUDIO")
+	col_l.add_child(cap_l)
+	_opt_slider(col_l, "sensitivity", "SENSIBILIDAD", 0.3, 2.5, 0.05, "%.2f")
+	_opt_slider(col_l, "scope_sensitivity", "SENSIB. DE MIRA", 0.2, 1.5, 0.05, "%.2f")
+	_opt_slider(col_l, "fov", "CAMPO DE VISIÓN", 60.0, 90.0, 1.0, "%.0f°")
+	_opt_slider(col_l, "volume_master", "VOLUMEN GENERAL", 0.0, 100.0, 1.0, "%.0f")
+	_opt_slider(col_l, "volume_music", "MÚSICA", 0.0, 100.0, 1.0, "%.0f")
+	_opt_slider(col_l, "volume_sfx", "EFECTOS", 0.0, 100.0, 1.0, "%.0f")
+	var cap_r: Label = _opt_caption("JUEGO")
+	col_r.add_child(cap_r)
+	_opt_toggle(col_r, "invert_y", "INVERTIR EJE Y")
+	_opt_toggle(col_r, "vibration", "VIBRACIÓN")
+	_opt_toggle(col_r, "laser_hint", "AVISO LÁSER (DUELO)")
+	_opt_toggle(col_r, "story_cinematics", "CINEMÁTICAS (HISTORIA)")
+	_opt_cycle(col_r, "difficulty", "DIFICULTAD")
+	_opt_cycle(col_r, "character", "PERSONAJE")
+
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 14)
+	col.add_child(foot)
+	var back: Button = art.button("VOLVER", ArtScript.TEAL, Color("fff3dc"), 26, "display", Vector2(200, 54))
+	back.pressed.connect(_resume_game)
+	foot.add_child(back)
+	var foot_tip: Label = art.label("LOS CAMBIOS SE GUARDAN AUTOMÁTICAMENTE", 13, Color(ArtScript.INK.r, ArtScript.INK.g, ArtScript.INK.b, 0.62), "ui")
+	foot_tip.add_theme_font_override("font", art.spaced_font("ui", 1))
+	foot_tip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	foot_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	foot_tip.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	foot.add_child(foot_tip)
+
+
+func _opt_caption(text: String) -> Label:
+	var l: Label = art.label(text, 14, Color("fff3dc"), "ui")
+	l.add_theme_font_override("font", art.spaced_font("ui", 2))
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_stylebox_override("normal", _chip_style(ArtScript.INK, 8, 8.0, 4.0))
+	return l
+
+
+func _opt_slider(parent: Control, key: String, text: String, mn: float, mx: float, step: float, fmt: String) -> void:
+	var row := HBoxContainer.new()
+	row.custom_minimum_size = Vector2(0, 46)
+	row.add_theme_constant_override("separation", 10)
+	parent.add_child(row)
+	var l: Label = art.label(text, 15, ArtScript.INK, "ui")
+	l.custom_minimum_size = Vector2(190, 0)
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(l)
+	var sl := HSlider.new()
+	sl.min_value = mn
+	sl.max_value = mx
+	sl.step = step
+	sl.value = float(Settings.get_val(key))
+	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	sl.custom_minimum_size = Vector2(150, 34)
+	sl.add_theme_stylebox_override("slider", _chip_style(Color("e3cda8"), 6, 0.0, 5.0))
+	var fill_sb := _chip_style(ArtScript.RED, 6, 0.0, 5.0)
+	sl.add_theme_stylebox_override("grabber_area", fill_sb)
+	sl.add_theme_stylebox_override("grabber_area_highlight", fill_sb)
+	row.add_child(sl)
+	var vl: Label = art.label(fmt % sl.value, 16, ArtScript.INK, "ui")
+	vl.custom_minimum_size = Vector2(78, 0)
+	vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	vl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(vl)
+	_opt_sliders[key] = sl
+	_opt_values[key] = {"label": vl, "fmt": fmt}
+	sl.value_changed.connect(func(v: float) -> void:
+		Settings.set_val(key, v)
+		vl.text = fmt % v
+		Settings.commit()
+	)
+
+
+func _opt_toggle(parent: Control, key: String, text: String) -> void:
+	var row := HBoxContainer.new()
+	row.custom_minimum_size = Vector2(0, 46)
+	row.add_theme_constant_override("separation", 10)
+	parent.add_child(row)
+	var l: Label = art.label(text, 15, ArtScript.INK, "ui")
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(l)
+	var b: Button = art.button("SÍ" if bool(Settings.get_val(key)) else "NO", ArtScript.TEAL if bool(Settings.get_val(key)) else Color("9a8a76"), Color("fff3dc"), 20, "display", Vector2(120, 42))
+	b.pressed.connect(func() -> void:
+		var nv: bool = not bool(Settings.get_val(key))
+		Settings.set_val(key, nv)
+		b.text = "SÍ" if nv else "NO"
+		_style_toggle_btn(b, nv)
+		Settings.commit()
+		_play_sfx("click", -8.0)
+	)
+	row.add_child(b)
+	_opt_buttons[key] = b
+
+
+func _style_toggle_btn(b: Button, on: bool) -> void:
+	for slot in ["normal", "hover", "pressed"]:
+		var sb = b.get_theme_stylebox(slot, "Button")
+		if sb is StyleBoxFlat:
+			(sb as StyleBoxFlat).bg_color = ArtScript.TEAL if on else Color("9a8a76")
+
+
+func _opt_cycle(parent: Control, kind: String, text: String) -> void:
+	var row := HBoxContainer.new()
+	row.custom_minimum_size = Vector2(0, 46)
+	row.add_theme_constant_override("separation", 10)
+	parent.add_child(row)
+	var l: Label = art.label(text, 15, ArtScript.INK, "ui")
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(l)
+	var prev: Button = art.button("‹", ArtScript.MUSTARD, ArtScript.INK, 24, "display", Vector2(42, 42))
+	prev.add_theme_constant_override("outline_size", 0)
+	prev.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
+	row.add_child(prev)
+	var val: Label = art.label(_cycle_text(kind), 18, ArtScript.INK, "display")
+	val.custom_minimum_size = Vector2(118, 0)
+	val.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	val.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(val)
+	var nxt: Button = art.button("›", ArtScript.MUSTARD, ArtScript.INK, 24, "display", Vector2(42, 42))
+	nxt.add_theme_constant_override("outline_size", 0)
+	nxt.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
+	row.add_child(nxt)
+	_opt_buttons[kind] = val
+	prev.pressed.connect(_cycle_step.bind(kind, -1))
+	nxt.pressed.connect(_cycle_step.bind(kind, 1))
+
+
+func _cycle_text(kind: String) -> String:
+	if kind == "difficulty":
+		return Settings.difficulty_label()
+	if kind == "character":
+		return str(CharactersScript.get_char(Settings.character_id).name)
+	return ""
+
+
+func _cycle_step(kind: String, dir: int) -> void:
+	if kind == "difficulty":
+		Settings.difficulty = posmod(Settings.difficulty + dir, 3)
+	elif kind == "character":
+		var ids: Array = []
+		for c in CharactersScript.LIST:
+			ids.append(str(c.id))
+		var i: int = maxi(0, ids.find(Settings.character_id))
+		Settings.character_id = str(ids[posmod(i + dir, ids.size())])
+	Settings.commit()
+	if _opt_buttons.has(kind):
+		(_opt_buttons[kind] as Label).text = _cycle_text(kind)
+	if _pause_agent:
+		_pause_agent.text = "AGENTE  ·  %s" % str(CharactersScript.get_char(Settings.character_id).name)
+	_play_sfx("click", -8.0)
+
+
+func _refresh_pause_opts() -> void:
+	for key in _opt_sliders:
+		var sl: HSlider = _opt_sliders[key]
+		sl.set_value_no_signal(float(Settings.get_val(key)))
+		var meta: Dictionary = _opt_values[key]
+		(meta.label as Label).text = str(meta.fmt) % float(Settings.get_val(key))
+	for key in _opt_buttons:
+		var ctl = _opt_buttons[key]
+		if ctl is Button:
+			var on: bool = bool(Settings.get_val(key))
+			(ctl as Button).text = "SÍ" if on else "NO"
+			_style_toggle_btn(ctl as Button, on)
+		elif ctl is Label:
+			(ctl as Label).text = _cycle_text(key)
+	_pause_agent.text = "AGENTE  ·  %s" % str(CharactersScript.get_char(Settings.character_id).name)
+
+
+func _build_pause_hud_button() -> void:
+	pass
+
+
+func _open_pause() -> void:
+	if _paused or _ended or _cutscene_active:
+		return
+	_paused = true
+	_dragging = false
+	_drag_id = -1
+	_look_id = -1
+	_joy_id = -1
+	_joy_vec = Vector2.ZERO
+	_joy_visible = false
+	if _joy_indicator:
+		_joy_indicator.active = false
+		_joy_indicator.queue_redraw()
+	if arena:
+		arena.process_mode = Node.PROCESS_MODE_DISABLED
+	if _pause_hud_btn:
+		_pause_hud_btn.visible = false
+	_pause_root.visible = true
+	_refresh_pause_opts()
+	var loc: String = ""
+	if _is_duel:
+		var mname: String = str(arena.map_name()) if arena.has_method("map_name") else "PUEBLO"
+		loc = "DUELO SNIPER  ·  %s" % mname
+	elif _is_mission:
+		var info: Dictionary = arena.mission_info()
+		if _story_mode:
+			var chd: Dictionary = StoryScript.chapter_of(mission_idx)
+			var locd: Dictionary = StoryScript.location_of(mission_idx)
+			loc = "%s  ·  %s\n%s\nOBJETIVO: %s" % [str(chd.code), str(locd.name), str(info.get("title", "")), str(info.get("objective", ""))]
+		else:
+			loc = "%s  ·  %s\nOBJETIVO: %s" % [str(info.get("code", "")), str(info.get("title", "")), str(info.get("objective", ""))]
+	else:
+		loc = "1 JUGADOR  ·  CAMPO DE TIRO\nBAJAS %d / %d  ·  PUNTOS %04d" % [_kills, TARGET_KILLS, _score]
+	_pause_info.text = loc
+	_pause_show_tab(0)
+	_play_sfx("click", -6.0)
+
+
+func _pause_show_tab(idx: int) -> void:
+	_pause_tab = idx
+	_pause_main_box.visible = idx == 0
+	_pause_opt_box.visible = idx == 1
+	_pause_title.text = "PAUSA" if idx == 0 else "OPCIONES"
+	if _pause_tab_btns.size() >= 2:
+		_style_toggle_btn(_pause_tab_btns[0] as Button, idx == 0)
+		_style_toggle_btn(_pause_tab_btns[1] as Button, idx == 1)
+	if idx == 1:
+		_refresh_pause_opts()
+
+
+func _resume_game() -> void:
+	if not _paused:
+		return
+	_paused = false
+	if arena:
+		arena.process_mode = Node.PROCESS_MODE_PAUSABLE
+	if _pause_root:
+		_pause_root.visible = false
+	if _pause_hud_btn:
+		_pause_hud_btn.visible = true
+	_play_sfx("click", -6.0)
+
+
+func _pause_restart() -> void:
+	_resume_game()
+	if _is_mission and _story_mode:
+		reset_round()
+	else:
+		reset_round()
+
+
+func _pause_menu() -> void:
+	_resume_game()
+	_on_exit_pressed()
+
+
+# ================================================================== CINEMÁTICAS (MODO HISTORIA)
+func _build_cutscene() -> void:
+	_cut_layer = CanvasLayer.new()
+	_cut_layer.layer = 8
+	_cut_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_cut_layer)
+	_cut_ui = Control.new()
+	_cut_ui.name = "CutsceneUI"
+	art.full_rect(_cut_ui)
+	_cut_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cut_ui.visible = false
+	_cut_layer.add_child(_cut_ui)
+
+	# Barra superior de letterbox
+	_cut_bar_top = ColorRect.new()
+	_cut_bar_top.color = Color(0.05, 0.03, 0.02, 1.0)
+	_cut_bar_top.anchor_left = 0.0
+	_cut_bar_top.anchor_right = 1.0
+	_cut_bar_top.anchor_top = 0.0
+	_cut_bar_top.anchor_bottom = 0.0
+	_cut_bar_top.offset_bottom = 64.0
+	_cut_bar_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cut_ui.add_child(_cut_bar_top)
+	_cut_bar_bot = ColorRect.new()
+	_cut_bar_bot.color = Color(0.05, 0.03, 0.02, 1.0)
+	_cut_bar_bot.anchor_left = 0.0
+	_cut_bar_bot.anchor_right = 1.0
+	_cut_bar_bot.anchor_top = 1.0
+	_cut_bar_bot.anchor_bottom = 1.0
+	_cut_bar_bot.offset_top = -64.0
+	_cut_bar_bot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cut_ui.add_child(_cut_bar_bot)
+
+	# Tarjeta de capitulo / localizacion (arriba a la izquierda)
+	_cut_card = PanelContainer.new()
+	_cut_card.add_theme_stylebox_override("panel", _card_style(Color("211711"), 3, 14, 22.0, 12.0))
+	_cut_card.anchor_left = 0.0
+	_cut_card.anchor_top = 0.0
+	_cut_card.offset_left = 44.0
+	_cut_card.offset_top = 92.0
+	_cut_card.offset_right = 560.0
+	_cut_card.offset_bottom = 250.0
+	_cut_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cut_ui.add_child(_cut_card)
+	var cc := VBoxContainer.new()
+	cc.add_theme_constant_override("separation", 2)
+	cc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cut_card.add_child(cc)
+	_cut_chapter = art.label("", 17, Color("e0a83a"), "ui")
+	_cut_chapter.add_theme_font_override("font", art.spaced_font("ui", 3))
+	cc.add_child(_cut_chapter)
+	_cut_title = art.label("", 50, Color("fff3dc"), "display")
+	cc.add_child(_cut_title)
+	_cut_location = art.label("", 15, Color("e6d4b4"), "ui")
+	_cut_location.add_theme_font_override("font", art.spaced_font("ui", 2))
+	cc.add_child(_cut_location)
+
+	# Subtitulo con bocadillo de dialogo (abajo centrado)
+	var sub_panel := PanelContainer.new()
+	sub_panel.name = "SubtitlePanel"
+	sub_panel.add_theme_stylebox_override("panel", _card_style(Color(0.09, 0.06, 0.04, 0.88), 3, 16, 26.0, 12.0))
+	sub_panel.anchor_left = 0.5
+	sub_panel.anchor_right = 0.5
+	sub_panel.anchor_top = 1.0
+	sub_panel.anchor_bottom = 1.0
+	sub_panel.offset_left = -470.0
+	sub_panel.offset_right = 470.0
+	sub_panel.offset_top = -196.0
+	sub_panel.offset_bottom = -86.0
+	sub_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cut_ui.add_child(sub_panel)
+	_cut_speaker = art.label("", 16, Color("e0a83a"), "ui")
+	_cut_speaker.name = "CutSpeaker"
+	_cut_speaker.add_theme_font_override("font", art.spaced_font("ui", 2))
+	_cut_line = art.label("", 24, Color("fff3dc"), "ui")
+	_cut_line.name = "CutLine"
+	_cut_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_cut_line.custom_minimum_size = Vector2(0, 74)
+	var sub_col := VBoxContainer.new()
+	sub_col.add_theme_constant_override("separation", 3)
+	sub_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sub_panel.add_child(sub_col)
+	sub_col.add_child(_cut_speaker)
+	sub_col.add_child(_cut_line)
+
+	# Boton saltar
+	_cut_skip = art.button("SALTAR  ▶", Color("fff3dc"), ArtScript.INK, 20, "display", Vector2(170, 46))
+	_cut_skip.add_theme_constant_override("outline_size", 0)
+	_cut_skip.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
+	_cut_skip.anchor_left = 1.0
+	_cut_skip.anchor_right = 1.0
+	_cut_skip.anchor_top = 0.0
+	_cut_skip.offset_left = -210.0
+	_cut_skip.offset_right = -30.0
+	_cut_skip.offset_top = 88.0
+	_cut_skip.offset_bottom = 140.0
+	_cut_skip.pressed.connect(_end_cutscene)
+	_cut_ui.add_child(_cut_skip)
+
+	# Franja de cine / fade
+	_cut_fade = ColorRect.new()
+	_cut_fade.color = Color(0, 0, 0, 0)
+	art.full_rect(_cut_fade)
+	_cut_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cut_ui.add_child(_cut_fade)
+
+	_cut_cam = Camera3D.new()
+	_cut_cam.name = "CutsceneCamera"
+	_cut_cam.fov = 58.0
+	_cut_cam.near = 0.08
+	_cut_cam.far = 260.0
+	add_child(_cut_cam)
+
+
+func _start_cutscene() -> void:
+	_cutscene_data = StoryScript.CUTSCENES.get(mission_idx, [])
+	if _cutscene_data.is_empty():
+		return
+	_cutscene_active = true
+	_cutscene_shot = 0
+	_cutscene_t = 0.0
+	_cut_scene_apply_shot(0)
+	_cut_ui.visible = true
+	_cut_ui.modulate.a = 1.0
+	_cut_fade.color = Color(0, 0, 0, 0.85)
+	var tw := create_tween()
+	tw.tween_property(_cut_fade, "color:a", 0.0, 0.7)
+	if _root:
+		_root.visible = false
+	if arena:
+		_cut_was_bots = arena.bots_enabled
+		arena.bots_enabled = false
+		arena.set_process(false)
+	if _cut_cam:
+		_cut_cam.make_current()
+	_play_sfx("start", -4.0)
+
+
+func _cut_apply_shot(idx: int) -> void:
+	_cut_scene_apply_shot(idx)
+
+
+func _cut_scene_apply_shot(idx: int) -> void:
+	if idx < 0 or idx >= _cutscene_data.size():
+		return
+	_cutscene_shot = idx
+	_cutscene_shot_t = 0.0
+	var sh: Dictionary = _cutscene_data[idx]
+	var has_title: bool = str(sh.get("title", "")) != ""
+	_cut_card.visible = has_title
+	if has_title:
+		_cut_chapter.text = str(sh.title)
+		_cut_title.text = str(sh.get("sub", ""))
+		var locd: Dictionary = StoryScript.location_of(mission_idx)
+		_cut_location.text = "%s  ·  %s" % [str(locd.name), str(locd.sub)]
+		_cut_card.offset_right = 760.0
+	var has_line: bool = str(sh.get("line", "")) != ""
+	var sp: Node = _cut_ui.find_child("SubtitlePanel", true, false)
+	if sp:
+		(sp as Control).visible = has_line
+	if has_line:
+		_cut_speaker.text = str(sh.get("speaker", "")) + "  ·  COMUNICADO"
+		var full: String = str(sh.line)
+		_cut_line.text = full
+		if _qa_mode:
+			_cut_line.visible_characters = -1
+		else:
+			_cut_line.visible_characters = 0
+	_cut_ui.modulate.a = 0.0
+	var tw := create_tween()
+	tw.tween_property(_cut_ui, "modulate:a", 1.0, 0.35)
+
+
+func _cut_scene_update_camera() -> void:
+	if not _cutscene_active or _cutscene_data.is_empty() or _cut_cam == null:
+		return
+	var sh: Dictionary = _cutscene_data[_cutscene_shot]
+	var dur: float = maxf(0.1, float(sh.get("dur", 5.0)))
+	var k: float = clampf(_cutscene_shot_t / dur, 0.0, 1.0)
+	var e: float = k * k * (3.0 - 2.0 * k)
+	var ca: Vector3 = sh.cam_a
+	var cb: Vector3 = sh.cam_b
+	var pos: Vector3 = ca.lerp(cb, e)
+	pos += Vector3(sin(_t * 0.6 + 0.4) * 0.08, sin(_t * 0.8) * 0.05, 0.0)
+	_cut_cam.position = pos
+	var la: Vector3 = sh.look_a
+	var lb: Vector3 = sh.look_b
+	var target: Vector3 = la.lerp(lb, e)
+	_cut_cam.look_at(target, Vector3.UP)
+
+
+func _update_cutscene(delta: float) -> void:
+	if not _cutscene_active:
+		return
+	_t += delta
+	_cutscene_t += delta
+	_cutscene_shot_t += delta
+	_cut_scene_update_camera()
+	var sh: Dictionary = _cutscene_data[_cutscene_shot]
+	if str(sh.get("line", "")) != "" and not _qa_mode:
+		var total: int = _cut_line.text.length()
+		var cps: float = 34.0
+		_cut_line.visible_characters = mini(total, int(_cutscene_shot_t * cps))
+	var dur: float = float(sh.get("dur", 5.0)) + (0.4 if str(sh.get("line", "")) != "" else 0.0)
+	if _cutscene_shot_t >= dur:
+		if _cutscene_shot + 1 < _cutscene_data.size():
+			_cut_scene_apply_shot(_cutscene_shot + 1)
+		else:
+			_end_cutscene()
+
+
+func _end_cutscene() -> void:
+	if not _cutscene_active:
+		return
+	_cutscene_active = false
+	_cutscene_t = 0.0
+	if _cut_ui:
+		_cut_ui.visible = false
+	if _root:
+		_root.visible = true
+	if _pause_hud_btn:
+		_pause_hud_btn.visible = true
+	if arena:
+		arena.bots_enabled = _cut_was_bots
+		arena.set_process(true)
+		if arena.cam:
+			arena.cam.make_current()
+	_play_sfx("click", -6.0)

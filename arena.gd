@@ -10,6 +10,7 @@ signal bot_eliminated(points: int, headshot: bool)
 signal bot_fired(hit: bool, origin: Vector3)
 
 const ArtScript = preload("res://art.gd")
+const CharactersScript = preload("res://characters.gd")
 
 const EYE_HEIGHT := 1.62
 const FOV_NORMAL := 72.0
@@ -161,12 +162,12 @@ func reset_round() -> void:
 	bot_hit_chance = 0.26
 	bot_first_shot = 1.55
 	if cam:
-		cam.fov = FOV_NORMAL
+		cam.fov = float(Settings.fov)
 
 
 func set_zoom(amount: float) -> void:
 	if cam:
-		cam.fov = lerpf(FOV_NORMAL, FOV_SCOPE, clampf(amount, 0.0, 1.0))
+		cam.fov = lerpf(float(Settings.fov), FOV_SCOPE, clampf(amount, 0.0, 1.0))
 
 
 func set_viewmodel_visible(on: bool) -> void:
@@ -936,7 +937,7 @@ func _build_camera() -> void:
 	cam.name = "PlayerCamera"
 	cam.position = PLAYER_START + Vector3(0.0, EYE_HEIGHT, 0.0)
 	cam.rotation_degrees = Vector3(-2.0, 0.0, 0.0)
-	cam.fov = FOV_NORMAL
+	cam.fov = float(Settings.fov)
 	cam.near = 0.08
 	cam.far = 160.0
 	add_child(cam)
@@ -954,7 +955,7 @@ func _build_viewmodel() -> void:
 	_vm.scale = Vector3.ONE * 0.34
 	cam.add_child(_vm)
 	_vm_rest = _vm.position
-	var sniper: Node3D = art.make_sniper()
+	var sniper: Node3D = art.make_sniper(CharactersScript.sniper_palette(Settings.character_id))
 	var rifle: Node3D = sniper.get_node("Rifle")
 	sniper.remove_child(rifle)
 	sniper.free()

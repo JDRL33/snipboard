@@ -1137,15 +1137,21 @@ func make_windmill(height: float = 2.5) -> Node3D:
 	return root
 
 
-func make_sniper() -> Node3D:
+func make_sniper(palette: Dictionary = {}) -> Node3D:
 	# Franco de carton mirando a la IZQUIERDA (-X). Origen en los pies.
 	# Devuelve la raiz; el rifle cuelga de "Rifle" (para el retroceso).
 	var root := Node3D.new()
 	root.name = "Sniper"
-	var pants := Color("7d5a38")
-	var jacket := Color("6f8f4c")
-	var jacket_dark := Color("506b38")
-	var boot := Color("3c2718")
+	var pants: Color = palette.get("pants", Color("7d5a38"))
+	var jacket: Color = palette.get("jacket", Color("6f8f4c"))
+	var jacket_dark: Color = palette.get("jacket_dark", Color("506b38"))
+	var boot: Color = palette.get("boot", Color("3c2718"))
+	var hat: Color = palette.get("hat", TEAL)
+	var hat_dark: Color = palette.get("hat_dark", TEAL_DARK)
+	var scarf: Color = palette.get("scarf", RED)
+	var scarf_dark: Color = palette.get("scarf_dark", RED_DARK)
+	var pack: Color = palette.get("pack", KRAFT_DARK)
+	var roll: Color = palette.get("roll", TEAL)
 
 	# Botas
 	_cut(root, rounded_rect_points(-0.42, 0.0, -0.04, 0.22, 0.07, 3), 0.16, boot, 0.0, 0.035)
@@ -1157,11 +1163,11 @@ func make_sniper() -> Node3D:
 	_cut(root, rounded_rect_points(-0.30, 0.50, -0.08, 0.64, 0.04, 3), 0.03, KRAFT_LIGHT, 0.085, 0.022, {"tex": "paper"})
 	_cut(root, rounded_rect_points(0.08, 0.50, 0.32, 0.64, 0.04, 3), 0.03, KRAFT_LIGHT, 0.085, 0.022, {"tex": "paper"})
 	# Mochila con manta enrollada
-	_cut(root, rounded_rect_points(0.36, 0.98, 0.72, 1.50, 0.09, 4), 0.16, KRAFT_DARK, -0.06, 0.04)
+	_cut(root, rounded_rect_points(0.36, 0.98, 0.72, 1.50, 0.09, 4), 0.16, pack, -0.06, 0.04)
 	_cut(root, rounded_rect_points(0.40, 1.02, 0.52, 1.46, 0.03, 3), 0.03, KRAFT_DEEP, -0.13, 0.022, {"tex": "paper"})
-	_cut(root, rounded_rect_points(0.30, 1.47, 0.78, 1.66, 0.09, 4), 0.18, TEAL, -0.05, 0.035, {"tex": "paper"})
-	_cut(root, rotated_rect_points(Vector2(0.40, 1.565), 0.05, 0.20, 8.0), 0.03, TEAL_DARK, -0.15, 0.0)
-	_cut(root, rotated_rect_points(Vector2(0.62, 1.565), 0.05, 0.20, -10.0), 0.03, TEAL_DARK, -0.15, 0.0)
+	_cut(root, rounded_rect_points(0.30, 1.47, 0.78, 1.66, 0.09, 4), 0.18, roll, -0.05, 0.035, {"tex": "paper"})
+	_cut(root, rotated_rect_points(Vector2(0.40, 1.565), 0.05, 0.20, 8.0), 0.03, hat_dark if roll == hat else roll.darkened(0.18), -0.15, 0.0)
+	_cut(root, rotated_rect_points(Vector2(0.62, 1.565), 0.05, 0.20, -10.0), 0.03, hat_dark if roll == hat else roll.darkened(0.18), -0.15, 0.0)
 
 	# Torso (cazadora)
 	var torso := PackedVector2Array([Vector2(-0.38, 0.86), Vector2(0.36, 0.86), Vector2(0.45, 1.42), Vector2(0.32, 1.66), Vector2(-0.30, 1.66), Vector2(-0.46, 1.42)])
@@ -1176,9 +1182,9 @@ func make_sniper() -> Node3D:
 
 	# Bufanda roja con cola al viento
 	var scarf_tail := PackedVector2Array([Vector2(0.18, 1.62), Vector2(0.58, 1.80), Vector2(0.76, 1.72), Vector2(0.62, 1.64), Vector2(0.84, 1.50), Vector2(0.62, 1.50), Vector2(0.26, 1.56)])
-	_cut(root, scarf_tail, 0.10, RED, -0.02, 0.035, {"tex": "paper"})
-	_cut(root, rounded_rect_points(-0.36, 1.56, 0.30, 1.76, 0.09, 4), 0.16, RED, 0.06, 0.04, {"tex": "paper"})
-	_cut(root, rotated_rect_points(Vector2(0.04, 1.66), 0.05, 0.16, -14.0), 0.03, RED_DARK, 0.15, 0.0)
+	_cut(root, scarf_tail, 0.10, scarf, -0.02, 0.035, {"tex": "paper"})
+	_cut(root, rounded_rect_points(-0.36, 1.56, 0.30, 1.76, 0.09, 4), 0.16, scarf, 0.06, 0.04, {"tex": "paper"})
+	_cut(root, rotated_rect_points(Vector2(0.04, 1.66), 0.05, 0.16, -14.0), 0.03, scarf_dark, 0.15, 0.0)
 
 	# Cabeza
 	_cut(root, circle_points(0.315, Vector2(-0.06, 1.98), 30), 0.20, SKIN, 0.04, 0.042)
@@ -1188,8 +1194,8 @@ func make_sniper() -> Node3D:
 	for i in 25:
 		var a: float = PI * float(i) / 24.0
 		dome.append(Vector2(-0.06 + cos(a) * 0.36, 2.06 + sin(a) * 0.33))
-	_cut(root, dome, 0.18, TEAL, 0.06, 0.042, {"tex": "paper"})
-	_cut(root, rounded_rect_points(-0.44, 2.00, 0.33, 2.17, 0.07, 4), 0.20, TEAL_DARK, 0.09, 0.035, {"tex": "paper"})
+	_cut(root, dome, 0.18, hat, 0.06, 0.042, {"tex": "paper"})
+	_cut(root, rounded_rect_points(-0.44, 2.00, 0.33, 2.17, 0.07, 4), 0.20, hat_dark, 0.09, 0.035, {"tex": "paper"})
 	_cut(root, circle_points(0.115, Vector2(-0.04, 2.46), 16), 0.15, CREAM, 0.07, 0.035, {"tex": "paper"})
 	# Ojos mirando a la izquierda
 	_cut(root, ellipse_points(Vector2(-0.185, 1.995), 0.105, 0.088, 0.0, 20), 0.03, WHITE, 0.15, 0.022)

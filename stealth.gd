@@ -10,6 +10,8 @@ signal bot_fired(hit: bool, origin: Vector3)
 signal mission_event(kind: String, text: String)
 
 const ArtScript = preload("res://art.gd")
+const CharactersScript = preload("res://characters.gd")
+const StoryScript = preload("res://story.gd")
 
 const EYE_HEIGHT := 1.62
 const FOV_NORMAL := 72.0
@@ -34,47 +36,7 @@ const PANIC_POS := Vector2(0.0, 21.4)
 const OLIVE_FAR := Color("b3c08c")
 const OLIVE_MID := Color("8fa965")
 
-const MISSIONS := [
-	{
-		"id": "baron",
-		"code": "EXPEDIENTE 01",
-		"title": "EL BARÓN",
-		"target": "EL BARÓN DE CARTÓN",
-		"objective": "ELIMINA AL BARÓN",
-		"escape": "ESCAPA A LA FURGONETA",
-		"brief": "El Barón pasea por la terraza y los jardines de su villa. Elimínalo sin que nadie lo note y huye en la furgoneta del callejón.",
-		"intel": "Traje granate, sombrero crema y bigote blanco. Se detiene junto a la fuente antes de volver a la terraza.",
-		"time": 360.0,
-		"start_x": 10.5, "start_z": 19.4, "start_yaw": 18.0,
-		"target_kind": "person",
-	},
-	{
-		"id": "case",
-		"code": "EXPEDIENTE 02",
-		"title": "LA VALIJA",
-		"target": "VALIJA CONFIDENCIAL",
-		"objective": "DESTRUYE LA VALIJA",
-		"escape": "ESCAPA A LA FURGONETA",
-		"brief": "Un mensajero dejó una valija con pruebas sobre un pedestal junto a la fuente. Destrúyela de un disparo limpio y desaparece.",
-		"intel": "Maletín marrón con refuerzos dorados, vigilado por un guardia que rodea la fuente. Un disparo basta.",
-		"time": 360.0,
-		"start_x": 10.5, "start_z": 19.4, "start_yaw": -14.0,
-		"target_kind": "object",
-	},
-	{
-		"id": "doctor",
-		"code": "EXPEDIENTE 03",
-		"title": "EL DOCTOR",
-		"target": "EL DOCTOR DE CARTÓN",
-		"objective": "ELIMINA AL DOCTOR",
-		"escape": "ESCAPA A LA FURGONETA",
-		"brief": "El Doctor examina el jardín este entre el invernadero y la piscina. Acábalo en sigilo y alcanza la furgoneta.",
-		"intel": "Bata clara, gafas doradas y barba gris. Ronda en círculo por los parterres del este, lejos de la terraza.",
-		"time": 360.0,
-		"start_x": 6.2, "start_z": 19.0, "start_yaw": -28.0,
-		"target_kind": "person",
-	},
-]
+const MISSIONS := StoryScript.MISSIONS
 
 # Obstáculos: kind box/circle + h (altura), opcional wall para arrimarse.
 const OBSTACLES := [
@@ -167,6 +129,7 @@ var _civilians: Array = []
 var _target: Dictionary = {}
 var _done_bodies: Array = []
 var _fx: Array = []
+var _decals: Array = []
 var _clouds: Array = []
 var _rotor: Node3D
 var _vm: Node3D
@@ -199,6 +162,7 @@ func _ready() -> void:
 	_build_covers_visual()
 	_build_hide_zones()
 	_build_extract()
+	_build_theme_props()
 	_build_camera()
 	_build_viewmodel()
 	reset_round()
@@ -296,12 +260,12 @@ func reset_round() -> void:
 	_update_objective_zone()
 	_update_hidden()
 	if cam:
-		cam.fov = FOV_NORMAL
+		cam.fov = float(Settings.fov)
 
 
 func set_zoom(amount: float) -> void:
 	if cam:
-		cam.fov = lerpf(FOV_NORMAL, FOV_SCOPE, clampf(amount, 0.0, 1.0))
+		cam.fov = lerpf(float(Settings.fov), FOV_SCOPE, clampf(amount, 0.0, 1.0))
 
 
 func set_viewmodel_visible(on: bool) -> void:
@@ -496,83 +460,127 @@ func _point_blocked(x: float, z: float, margin: float, check_bounds: bool = true
 
 
 func _has_los(a: Vector3, b: Vector3, boost_near_b: float = 0.0) -> bool:
-	var dx: float = b.x - a.x
-	var dz: float = b.z - a.z
-	var dy: float = b.y - a.y
-	var len2: float = dx * dx + dz * dz
-	if len2 < 0.0001:
+	var delta: Vector3 = b - a
+	var dist: float = delta.length()
+	if dist < 0.001:
 		return true
-	for o in _obstacles:
-		var oh: float = float(o.h)
-		if boost_near_b > 0.0:
+	return _ray_world(a, delta / dist, dist, b, boost_near_b).is_empty()
+
+
+func _ray_box_seg(a: Vector3, d: Vector3, max_t: float, cx: float, cz: float, hw: float, hd: float, oh: float) -> Dictionary:
+	var tmin: float = 0.0
+	var tmax: float = max_t
+	var d3: Array = [d.x, d.y, d.z]
+	var a3: Array = [a.x, a.y, a.z]
+	var lo: Array = [cx - hw, 0.0, cz - hd]
+	var hi: Array = [cx + hw, oh, cz + hd]
+	for ax in 3:
+		var da: float = float(d3[ax])
+		var aa: float = float(a3[ax])
+		if absf(da) < 0.00001:
+			if aa < float(lo[ax]) or aa > float(hi[ax]):
+				return {}
+		else:
+			var t1: float = (float(lo[ax]) - aa) / da
+			var t2: float = (float(hi[ax]) - aa) / da
+			if t1 > t2:
+				var tmp: float = t1
+				t1 = t2
+				t2 = tmp
+			if t1 > tmin:
+				tmin = t1
+			if t2 < tmax:
+				tmax = t2
+			if tmin > tmax:
+				return {}
+	if tmin < 0.0:
+		tmin = 0.0
+	if tmin > max_t:
+		return {}
+	var p: Vector3 = a + d * tmin
+	var n := Vector3.ZERO
+	var best_eps: float = 0.02
+	if absf(p.x - (cx - hw)) < best_eps:
+		n = Vector3(-1, 0, 0)
+	if absf(p.x - (cx + hw)) < best_eps:
+		n = Vector3(1, 0, 0)
+	if absf(p.z - (cz - hd)) < best_eps:
+		n = Vector3(0, 0, -1)
+	if absf(p.z - (cz + hd)) < best_eps:
+		n = Vector3(0, 0, 1)
+	if absf(p.y - oh) < best_eps:
+		n = Vector3.UP
+	if absf(p.y) < best_eps:
+		n = Vector3.DOWN
+	if n == Vector3.ZERO:
+		n = -d
+	return {"dist": tmin, "point": p, "normal": n}
+
+
+func _ray_cyl_seg(a: Vector3, d: Vector3, max_t: float, cx: float, cz: float, r: float, oh: float) -> Dictionary:
+	var ox: float = a.x - cx
+	var oz: float = a.z - cz
+	var A: float = d.x * d.x + d.z * d.z
+	var B: float = 2.0 * (ox * d.x + oz * d.z)
+	var C: float = ox * ox + oz * oz - r * r
+	if A < 0.000001:
+		if C <= 0.0 and a.y <= oh and d.y < 0.0:
+			var tt: float = (oh - a.y) / d.y
+			if tt >= 0.0 and tt <= max_t:
+				return {"dist": tt, "point": a + d * tt, "normal": Vector3.UP}
+		return {}
+	var disc: float = B * B - 4.0 * A * C
+	if disc >= 0.0:
+		var sq: float = sqrt(disc)
+		for t in [(-B - sq) / (2.0 * A), (-B + sq) / (2.0 * A)]:
+			if t < 0.0 or t > max_t:
+				continue
+			var y: float = a.y + d.y * float(t)
+			if y >= 0.0 and y <= oh:
+				var p: Vector3 = a + d * float(t)
+				var n := Vector3(p.x - cx, 0.0, p.z - cz)
+				if n.length() < 0.001:
+					n = -d
+				return {"dist": float(t), "point": p, "normal": n.normalized()}
+	if absf(d.y) > 0.00001 and (a.y > oh or d.y < 0.0):
+		var tt2: float = (oh - a.y) / d.y
+		if tt2 >= 0.0 and tt2 <= max_t:
+			var px: float = a.x + d.x * tt2
+			var pz: float = a.z + d.z * tt2
+			if (px - cx) * (px - cx) + (pz - cz) * (pz - cz) <= r * r:
+				return {"dist": tt2, "point": a + d * tt2, "normal": Vector3.UP}
+	return {}
+
+
+func _ray_world(o: Vector3, d: Vector3, max_t: float, near_pt: Vector3 = Vector3.INF, boost: float = 0.0) -> Dictionary:
+	var best: Dictionary = {}
+	var best_d: float = max_t
+	for ob in _obstacles:
+		var oh: float = float(ob.h)
+		if boost > 0.0 and near_pt != Vector3.INF:
 			var near_d := 0.0
-			if str(o.kind) == "box":
-				var qx2: float = maxf(absf(b.x - float(o.x)) - float(o.hw), 0.0)
-				var qz2: float = maxf(absf(b.z - float(o.z)) - float(o.hd), 0.0)
+			if str(ob.kind) == "box":
+				var qx2: float = maxf(absf(near_pt.x - float(ob.x)) - float(ob.hw), 0.0)
+				var qz2: float = maxf(absf(near_pt.z - float(ob.z)) - float(ob.hd), 0.0)
 				near_d = sqrt(qx2 * qx2 + qz2 * qz2)
 			else:
-				near_d = maxf(Vector2(b.x - float(o.x), b.z - float(o.z)).length() - float(o.r), 0.0)
+				near_d = maxf(Vector2(near_pt.x - float(ob.x), near_pt.z - float(ob.z)).length() - float(ob.r), 0.0)
 			if near_d < 1.9:
-				oh += boost_near_b
-		if str(o.kind) == "box":
-			var cx: float = float(o.x)
-			var cz: float = float(o.z)
-			var hw: float = float(o.hw)
-			var hd: float = float(o.hd)
-			var tmin := 0.0
-			var tmax := 1.0
-			if absf(dx) < 0.00001:
-				if absf(a.x - cx) > hw:
-					continue
-			else:
-				var t1: float = (cx - hw - a.x) / dx
-				var t2: float = (cx + hw - a.x) / dx
-				if t1 > t2:
-					var tmp: float = t1
-					t1 = t2
-					t2 = tmp
-				tmin = maxf(tmin, t1)
-				tmax = minf(tmax, t2)
-			if tmin > tmax:
-				continue
-			if absf(dz) < 0.00001:
-				if absf(a.z - cz) > hd:
-					continue
-			else:
-				var t3: float = (cz - hd - a.z) / dz
-				var t4: float = (cz + hd - a.z) / dz
-				if t3 > t4:
-					var tmp2: float = t3
-					t3 = t4
-					t4 = tmp2
-				tmin = maxf(tmin, t3)
-				tmax = minf(tmax, t4)
-			if tmin <= tmax and tmax >= 0.0 and tmin <= 1.0:
-				var th: float = clampf(tmin, 0.0, 1.0)
-				var yy: float = a.y + dy * th
-				if yy < oh:
-					return false
+				oh += boost
+		var hit: Dictionary = {}
+		if str(ob.kind) == "box":
+			hit = _ray_box_seg(o, d, best_d, float(ob.x), float(ob.z), float(ob.hw), float(ob.hd), oh)
 		else:
-			var ccx: float = float(o.x)
-			var ccz: float = float(o.z)
-			var rr: float = float(o.r)
-			var fx: float = a.x - ccx
-			var fz: float = a.z - ccz
-			var bb: float = 2.0 * (fx * dx + fz * dz)
-			var cc: float = fx * fx + fz * fz - rr * rr
-			var disc: float = bb * bb - 4.0 * len2 * cc
-			if disc < 0.0:
-				continue
-			var sq: float = sqrt(disc)
-			var t0: float = (-bb - sq) / (2.0 * len2)
-			if t0 < 0.0:
-				t0 = (-bb + sq) / (2.0 * len2)
-			if t0 >= 0.0 and t0 <= 1.0:
-				var y2: float = a.y + dy * t0
-				if y2 < oh:
-					return false
-	return true
-
+			hit = _ray_cyl_seg(o, d, best_d, float(ob.x), float(ob.z), float(ob.r), oh)
+		if not hit.is_empty() and float(hit.dist) < best_d:
+			best_d = float(hit.dist)
+			best = hit
+	if o.y > 0.0 and d.y < -0.0001:
+		var tg: float = -o.y / d.y
+		if tg >= 0.0 and tg < best_d:
+			best_d = tg
+			best = {"dist": tg, "point": o + d * tg, "normal": Vector3.UP}
+	return best
 
 func _ray_sphere(o: Vector3, d: Vector3, c: Vector3, r: float) -> float:
 	var oc: Vector3 = o - c
@@ -655,11 +663,16 @@ func player_fire(spread_deg: float = 0.0) -> Dictionary:
 				best_t = tb
 				best = {"kind": "npc", "npc": b, "head": false}
 	_hear_gunshot(o)
-	if best.is_empty():
+	var wall: Dictionary = _ray_world(o, d, 130.0)
+	var wall_d: float = 100000.0 if wall.is_empty() else float(wall.dist)
+	if best.is_empty() or best_t > wall_d:
+		if not wall.is_empty():
+			var wp: Vector3 = wall.point
+			_spawn_wall_impact(wp, wall.normal)
+			_spawn_tracer_simple(o + d * 1.1, wp)
+			return {"hit": false, "headshot": false, "points": 0, "pos": wp, "name": "", "kind": "wall"}
 		return {"hit": false, "headshot": false, "points": 0, "pos": Vector3.ZERO, "name": "", "kind": "miss"}
 	var hit_pos: Vector3 = o + d * best_t
-	if not _has_los(o, hit_pos):
-		return {"hit": false, "headshot": false, "points": 0, "pos": Vector3.ZERO, "name": "", "kind": "miss"}
 	if str(best.kind) == "case":
 		_destroy_case(hit_pos)
 		return {"hit": true, "headshot": false, "points": 1000, "pos": hit_pos, "name": "LA VALIJA", "kind": "target"}
@@ -749,6 +762,55 @@ func _spawn_impact_fx(hit_pos: Vector3, head: bool) -> void:
 		_float_text("+300", hit_pos + Vector3(0.0, 0.45, 0.0), Color("ffd257"))
 
 
+func _spawn_tracer_simple(a: Vector3, b: Vector3) -> void:
+	var dist_tr: float = a.distance_to(b)
+	if dist_tr < 0.5:
+		return
+	var mid: Vector3 = (a + b) * 0.5
+	var tr: MeshInstance3D = art.box(Vector3(0.07, 0.07, dist_tr), art.flat(Color("fff0b0")), mid, Vector3.ZERO, self, "Tracer")
+	tr.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tr.look_at_from_position(mid, b, Vector3.UP)
+	_fx.append({"kind": "tracer", "node": tr, "t": 0.0, "life": 0.09})
+
+
+func _spawn_wall_impact(pos: Vector3, normal: Vector3) -> void:
+	var mark_root := Node3D.new()
+	add_child(mark_root)
+	mark_root.position = pos + normal * 0.03
+	var up: Vector3 = Vector3.UP if absf(normal.y) < 0.92 else Vector3.RIGHT
+	mark_root.look_at(pos + normal * 2.0, up)
+	art.cutout(art.star_points(0.24, 0.10, 8, 0.2), 0.015, Color("3a2416"), Vector3.ZERO, Vector3.ZERO, mark_root, 0.05, {"tex": "paper"})
+	art.cutout(art.circle_points(0.085, Vector2.ZERO, 10), 0.02, Color("120b07"), Vector3(0, 0, 0.02), Vector3.ZERO, mark_root, 0.03, {"tex": "paper"})
+	art.cutout(art.circle_points(0.32, Vector2.ZERO, 9), 0.008, Color("e8d6b2"), Vector3(0, 0, 0.005), Vector3.ZERO, mark_root, 0.07, {"tex": "paper"})
+	mark_root.rotation.z = rng.randf_range(0.0, TAU)
+	_decals.append(mark_root)
+	if _decals.size() > 14:
+		var old_d = _decals.pop_front()
+		if old_d and is_instance_valid(old_d):
+			(old_d as Node).queue_free()
+	var tangent: Vector3 = normal.cross(Vector3.UP)
+	if tangent.length() < 0.05:
+		tangent = normal.cross(Vector3.RIGHT)
+	tangent = tangent.normalized()
+	var bitan: Vector3 = normal.cross(tangent).normalized()
+	var cols: Array = [art.KRAFT_LIGHT, art.KRAFT, Color("d8bd90"), Color("8a5f36"), Color("f4e6cc")]
+	for i in 7:
+		var q: MeshInstance3D = art.quad(Vector2(rng.randf_range(0.08, 0.16), rng.randf_range(0.04, 0.08)), art.flat(cols[i % cols.size()]), Vector3.ZERO, Vector3.ZERO, self, "WallBit")
+		q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		q.position = pos + normal * 0.08 + tangent * rng.randf_range(-0.12, 0.12) + bitan * rng.randf_range(-0.12, 0.12)
+		q.rotation = Vector3(rng.randf_range(0.0, TAU), rng.randf_range(0.0, TAU), rng.randf_range(0.0, TAU))
+		var vel: Vector3 = normal * rng.randf_range(1.2, 3.0) + tangent * rng.randf_range(-1.5, 1.5) + bitan * rng.randf_range(-0.6, 1.8) + Vector3.UP * rng.randf_range(0.2, 1.4)
+		_fx.append({"kind": "confetti", "node": q, "t": 0.0, "life": rng.randf_range(0.35, 0.65), "vel": vel, "spin": rng.randf_range(-14.0, 14.0), "size": 1.0})
+	var star_root := Node3D.new()
+	add_child(star_root)
+	star_root.position = pos + normal * 0.06
+	star_root.look_at(pos + normal * 2.0, up)
+	art.cutout(art.star_points(0.34, 0.18, 10, 0.1), 0.02, Color("fff0cf"), Vector3.ZERO, Vector3.ZERO, star_root, 0.04, {"tex": "paper"})
+	star_root.rotation.z = rng.randf_range(0.0, TAU)
+	star_root.scale = Vector3.ONE * 0.6
+	_fx.append({"kind": "star", "node": star_root, "t": 0.0, "life": 0.16})
+
+
 func _float_text(txt: String, pos: Vector3, col: Color) -> void:
 	var lbl := Label3D.new()
 	lbl.text = txt
@@ -785,6 +847,10 @@ func _style_for(key: String) -> Dictionary:
 			return {"suit": Color("c95d4e"), "suit_dark": Color("a8443a"), "accent": art.CREAM, "shirt": art.CREAM, "hat": "sunhat", "hat_col": Color("f1e2bf"), "skirt": true, "mustache": false, "hair": Color("5a3a22"), "scarf": true}
 		"waiter":
 			return {"suit": Color("3d4352"), "suit_dark": Color("2b303c"), "pants": Color("2b303c"), "accent": Color("b23a2c"), "shirt": art.CREAM, "hat": "none", "hair": Color("3a2a1c"), "bowtie": true, "mustache": true, "mustache_col": Color("3a2a1c")}
+		"captain":
+			return {"suit": Color("27486b"), "suit_dark": Color("1b334f"), "pants": Color("1f2f42"), "accent": Color("e0a83a"), "shirt": art.CREAM, "hat": "captain", "hat_col": Color("f2efe4"), "coat": true, "beard": Color("4a3a2a"), "mustache": true, "mustache_col": Color("4a3a2a")}
+		"director":
+			return {"suit": Color("30323d"), "suit_dark": Color("1f212a"), "pants": Color("20222b"), "accent": Color("b23a2c"), "shirt": art.CREAM, "hat": "fedora", "hat_col": Color("23252d"), "coat": true, "glasses": true, "mustache": true, "mustache_col": Color("2a2520")}
 		_:
 			return {"suit": art.OLIVE, "suit_dark": art.OLIVE.darkened(0.2), "pants": Color("3f3c52"), "accent": art.MUSTARD, "hat": "cap", "hat_col": art.OLIVE.darkened(0.15), "shirt": art.CREAM, "mustache": true, "mustache_col": Color("3a2a1c")}
 
@@ -797,10 +863,9 @@ func _spawn_mission() -> void:
 		[Vector2(9.8, -7.5), Vector2(9.8, 3.0), Vector2(14.6, 3.0), Vector2(14.6, -7.8)],
 		[Vector2(1.5, 4.2), Vector2(4.2, 4.2), Vector2(4.2, 12.8), Vector2(-2.0, 12.8), Vector2(-2.0, 4.2)],
 	]
-	if mission_idx == 1:
-		guard_routes.append([Vector2(3.5, 3.8), Vector2(6.6, 3.8), Vector2(6.6, -1.4), Vector2(3.5, -1.4)])
-	elif mission_idx == 2:
-		guard_routes.append([Vector2(12.2, 1.2), Vector2(12.2, 7.0), Vector2(18.4, 7.0), Vector2(18.4, 1.2)])
+	var info: Dictionary = mission_info()
+	for er in info.get("extra_guards", []):
+		guard_routes.append(er)
 	for i in guard_routes.size():
 		var g: Dictionary = _spawn_npc("guard", guard_routes[i], _style_for("guard"), "GUARDIA %d" % (i + 1), _guard_style())
 		_guards.append(g)
@@ -821,14 +886,12 @@ func _spawn_target() -> void:
 		_case_node.visible = _case_alive
 		_case_marker.visible = _case_alive
 		return
-	var route: Array = []
-	if mission_idx == 0:
-		route = [Vector2(-13, -13.8), Vector2(13, -13.8), Vector2(9.0, -7.0), Vector2(2.6, -4.8)]
-		_target = _spawn_npc("target", route, _style_for("baron"), "EL BARÓN", _style_for("baron"))
-	else:
-		route = [Vector2(15.4, 1.8), Vector2(17.8, 1.8), Vector2(17.8, 3.4), Vector2(14.6, 3.4), Vector2(14.6, 6.2), Vector2(12.8, 6.2), Vector2(12.8, 1.8)]
-		_target = _spawn_npc("target", route, _style_for("doctor"), "EL DOCTOR", _style_for("doctor"))
-
+	var route: Array = info.get("target_route", [])
+	if route.is_empty():
+		route = [Vector2(0.0, -14.0), Vector2(0.0, -10.0)]
+	var tstyle: String = str(info.get("target_style", "baron"))
+	var tname: String = str(info.get("target_name", str(info.target)))
+	_target = _spawn_npc("target", route, _style_for(tstyle), tname, _style_for(tstyle))
 
 func _make_marker() -> Node3D:
 	var root := Node3D.new()
@@ -887,7 +950,7 @@ func _spawn_npc(kind: String, route: Array, style: Dictionary, nm: String, visua
 	bang.visible = false
 	node.add_child(bang)
 	var marker: Node3D = null
-	if kind == "target" or nm == "EL BARÓN" or nm == "EL DOCTOR":
+	if kind == "target":
 		marker = _make_marker()
 		marker.position = Vector3(0.0, 3.35, 0.0)
 		node.add_child(marker)
@@ -1354,6 +1417,15 @@ func _guard_fire(b: Dictionary) -> void:
 	var to: Vector3 = cam.global_position + Vector3(0.0, -0.24, 0.0)
 	if not hit:
 		to += Vector3(rng.randf_range(-1.6, 1.6), rng.randf_range(-0.5, 1.0), rng.randf_range(-1.6, 1.6))
+	var gdir: Vector3 = to - from
+	var gdist: float = gdir.length()
+	if gdist > 0.01:
+		gdir = gdir / gdist
+	var gwall: Dictionary = _ray_world(from, gdir, gdist + 0.2)
+	if not gwall.is_empty() and float(gwall.dist) < gdist - 0.05:
+		to = gwall.point
+		hit = false
+		_spawn_wall_impact(gwall.point, gwall.normal)
 	var dist_tr: float = from.distance_to(to)
 	if dist_tr > 0.6:
 		var mid: Vector3 = (from + to) * 0.5
@@ -1531,11 +1603,18 @@ func qa_setup(kind: String) -> void:
 			player_pos = Vector3(0.0, 0.0, -5.5)
 			player_yaw = 0.0
 			qa_aim_target = Vector3(0.0, 1.67 * BOT_SCALE + 0.55, -14.2)
-		else:
+		elif mission_idx == 2:
 			_place_npc_at("target", Vector2(17.6, 3.2), 0.0)
 			player_pos = Vector3(17.6, 0.0, 8.8)
 			player_yaw = 0.0
 			qa_aim_target = Vector3(17.6, 1.67 * BOT_SCALE + 0.5, 3.2)
+		else:
+			var route: Array = info.get("target_route", [])
+			var tp: Vector2 = Vector2(0.0, -14.2) if route.is_empty() else (route[0] as Vector2)
+			_place_npc_at("target", tp, 0.0)
+			player_pos = Vector3(tp.x, 0.0, tp.y + 8.6)
+			player_yaw = 0.0
+			qa_aim_target = Vector3(tp.x, 1.67 * BOT_SCALE + 0.5, tp.y)
 		player_pos = resolve_position(player_pos, PLAYER_RADIUS)
 		_update_hidden()
 		return
@@ -1637,12 +1716,55 @@ func _glow_mat(col: Color, alpha: float = 1.0) -> StandardMaterial3D:
 	return m
 
 
+
+
+func _theme() -> Dictionary:
+	return StoryScript.location_of(mission_idx)
+
+
+func _build_theme_props() -> void:
+	# Atrezo distintivo de cada localización (contenedores, columnas de museo, faroles).
+	var m: Dictionary = mission_info()
+	var loc: String = str(m.location)
+	var th: Dictionary = _theme()
+	if loc == "harbor":
+		var cols: Array = [Color("3f6f8f"), Color("b8563a"), Color("e0a83a"), Color("4f8d82")]
+		for i in 6:
+			var cx: float = [-22.5, 22.5, -23.0, 23.0, 0.0, -22.0][i]
+			var cz: float = [-16.0, -15.0, 2.0, 4.0, 17.5, 13.0][i]
+			if i == 4: cz = 21.0
+			art.box(Vector3(2.8, 2.3, 5.2 if i < 2 else 2.8), art.board(cols[i % cols.size()], {"tex": "board", "uv": 1.0}), Vector3(cx, 1.15, cz), Vector3.ZERO, self, "Container")
+			art.box(Vector3(2.9, 0.18, 5.3 if i < 2 else 2.9), art.board(cols[i % cols.size()].darkened(0.2), {"tex": "board", "uv": 1.0}), Vector3(cx, 2.34, cz), Vector3.ZERO, self, "ContainerTop")
+		art.stamp(self, "PUERTO DE CARTÓN", Vector3(0, 5.6, -19.3), 0.34, art.CREAM)
+	elif loc == "museum":
+		for px in [-5.0, -1.7, 1.7, 5.0]:
+			art.cyl(0.36, 4.4, art.board(Color("f4e6cc"), {"tex": "board", "uv": 1.2}), Vector3(px, 2.2, -17.8), Vector3.ZERO, self, "MuseumColumn")
+			art.cyl(0.52, 0.26, art.board(Color("d8b98e"), {"tex": "board", "uv": 1.2}), Vector3(px, 4.45, -17.8), Vector3.ZERO, self, "MuseumCap")
+		art.stamp(self, "MUSEO DE CARTÓN", Vector3(0, 6.0, -19.1), 0.34, art.CREAM)
+	elif loc == "rooftop":
+		for lp in [[-19.0, 6.0], [19.0, 6.0], [-19.0, 16.0], [19.0, 16.0], [0.0, 17.0]]:
+			art.cyl(0.09, 3.4, art.board(art.KRAFT_DEEP, {"tex": "board", "uv": 1.0}), Vector3(float(lp[0]), 1.7, float(lp[1])), Vector3.ZERO, self, "RoofLampPost")
+			var gl: MeshInstance3D = art.box(Vector3(0.36, 0.42, 0.36), _glow_mat(Color("ffe08a"), 1.0), Vector3(float(lp[0]), 3.55, float(lp[1])), Vector3.ZERO, self, "RoofLampGlow")
+			gl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	elif loc == "greenhouse":
+		for gp in [[-21.0, -13.0], [-21.0, -8.0], [-17.0, -13.0]]:
+			art.box(Vector3(3.2, 1.9, 2.6), art.board(Color("cfe6dc"), {"tex": "board", "uv": 1.0}), Vector3(float(gp[0]), 0.95, float(gp[1])), Vector3.ZERO, self, "MiniGreenhouse")
+			art.cutout(art.circle_points(0.55, Vector2(float(gp[0]), 2.30), 14), 0.16, Color("5f8f4a"), Vector3(0, 0, float(gp[1])), Vector3.ZERO, self, 0.05, {"tex": "paper"})
+	elif loc == "villa_day" or loc == "villa_night":
+		var extra: Color = Color("ffd979") if bool(th.get("moon", false)) else Color("f6e7c8")
+		for wp in [[-18.0, 21.0], [18.0, 21.0], [0.0, 22.5]]:
+			art.cyl(0.10, 2.9, art.board(art.KRAFT_DEEP, {"tex": "board", "uv": 1.0}), Vector3(float(wp[0]), 1.45, float(wp[1])), Vector3.ZERO, self, "GardenLamp")
+			var g2: MeshInstance3D = art.box(Vector3(0.32, 0.38, 0.32), _glow_mat(extra, 1.0), Vector3(float(wp[0]), 3.02, float(wp[1])), Vector3.ZERO, self, "GardenLampGlow")
+			g2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
 func _build_environment() -> void:
+	var th: Dictionary = _theme()
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color("f6d9ac")
+	env.background_color = Color(str(th.bg))
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(1.0, 0.96, 0.9)
+	env.ambient_light_color = Color(str(th.ambient))
 	env.ambient_light_energy = 0.78
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	var we := WorldEnvironment.new()
@@ -1650,11 +1772,11 @@ func _build_environment() -> void:
 	add_child(we)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-42.0, -34.0, 0.0)
-	sun.light_color = Color(1.0, 0.95, 0.86)
-	sun.light_energy = 0.5
+	sun.light_color = Color(str(th.sun))
+	sun.light_energy = float(th.sun_e)
 	sun.shadow_enabled = false
 	add_child(sun)
-	art.box(Vector3(260, 0.2, 260), art.board(Color("8fa65c"), {"tex": "board", "uv": 24.0, "outline": 0.0}), Vector3(0, -0.1, 0.0), Vector3.ZERO, self, "Ground")
+	art.box(Vector3(260, 0.2, 260), art.board(Color(str(th.ground)), {"tex": "board", "uv": 24.0, "outline": 0.0}), Vector3(0, -0.1, 0.0), Vector3.ZERO, self, "Ground")
 	# Caminos y plazas de cartón claro
 	_add_ground_rect(0.0, -15.2, 35.0, 7.2, Color("ddbf90"))
 	_add_ground_rect(0.0, -1.2, 22.0, 12.0, Color("ead5ad"))
@@ -1670,7 +1792,9 @@ func _add_ground_rect(x: float, z: float, w: float, d: float, col: Color) -> voi
 
 
 func _build_sky() -> void:
-	var sky_mat: StandardMaterial3D = art.textured_unshaded(art.tex("sky"))
+	var th: Dictionary = _theme()
+	var sky_tint: Color = Color(str(th.sky_tint))
+	var sky_mat: StandardMaterial3D = art.textured_unshaded(art.tex("sky"), sky_tint)
 	var walls := [
 		[Vector2(260, 92), Vector3(0.0, 18.0, -70.0), Vector3.ZERO],
 		[Vector2(260, 92), Vector3(0.0, 18.0, 70.0), Vector3(0.0, 180.0, 0.0)],
@@ -1680,7 +1804,7 @@ func _build_sky() -> void:
 	for w in walls:
 		var sky: MeshInstance3D = art.quad(w[0], sky_mat, w[1], w[2], self, "Sky")
 		sky.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var roof: MeshInstance3D = art.quad(Vector2(260, 260), art.textured_unshaded(art.tex("skyroof")), Vector3(0.0, 64.0, 0.0), Vector3(-90.0, 0.0, 0.0), self, "SkyRoof")
+	var roof: MeshInstance3D = art.quad(Vector2(260, 260), art.textured_unshaded(art.tex("skyroof"), sky_tint), Vector3(0.0, 64.0, 0.0), Vector3(-90.0, 0.0, 0.0), self, "SkyRoof")
 	roof.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var sx := 20.0
 	var sy := 14.0
@@ -1724,16 +1848,19 @@ func _ridge_poly(base_y: float, peaks: Array, width: float, samples: int = 120) 
 
 
 func _build_backdrop() -> void:
+	var th: Dictionary = _theme()
+	var ridge_far: Color = Color(str(th.sky_far))
+	var ridge_mid: Color = Color(str(th.sky_mid))
 	var far_peaks := [[-50.0, 11.0, 19.0], [-22.0, 8.2, 14.0], [4.0, 6.0, 12.0], [26.0, 9.2, 15.0], [52.0, 11.4, 18.0]]
-	art.cutout(_ridge_poly(0.6, far_peaks, 180.0), 0.25, OLIVE_FAR, Vector3(0, 0, -52.0), Vector3.ZERO, self, 0.10, {"tex": "board", "uv": 0.85})
+	art.cutout(_ridge_poly(0.6, far_peaks, 180.0), 0.25, ridge_far, Vector3(0, 0, -52.0), Vector3.ZERO, self, 0.10, {"tex": "board", "uv": 0.85})
 	var mid_peaks := [[-42.0, 9.0, 14.0], [-18.0, 7.0, 11.0], [4.0, 5.2, 10.0], [24.0, 7.4, 11.0], [44.0, 9.6, 14.0]]
-	art.cutout(_ridge_poly(0.2, mid_peaks, 150.0), 0.26, OLIVE_MID, Vector3(0, 0, -44.0), Vector3.ZERO, self, 0.10, {"tex": "board", "uv": 0.85})
+	art.cutout(_ridge_poly(0.2, mid_peaks, 150.0), 0.26, ridge_mid, Vector3(0, 0, -44.0), Vector3.ZERO, self, 0.10, {"tex": "board", "uv": 0.85})
 	var side_far := [[-34.0, 9.4, 16.0], [-8.0, 6.4, 13.0], [16.0, 8.2, 14.0], [38.0, 10.4, 17.0]]
 	for cfg in [[Vector3(-56.0, 0.0, 0.0), 90.0], [Vector3(56.0, 0.0, 0.0), -90.0], [Vector3(0.0, 0.0, 56.0), 180.0]]:
-		art.cutout(_ridge_poly(0.6, side_far, 170.0), 0.25, OLIVE_FAR, cfg[0] as Vector3, Vector3(0, float(cfg[1]), 0), self, 0.10, {"tex": "board", "uv": 0.85})
+		art.cutout(_ridge_poly(0.6, side_far, 170.0), 0.25, ridge_far, cfg[0] as Vector3, Vector3(0, float(cfg[1]), 0), self, 0.10, {"tex": "board", "uv": 0.85})
 	var side_mid := [[-30.0, 7.6, 12.0], [-6.0, 5.0, 10.0], [14.0, 6.6, 10.5], [34.0, 8.6, 13.0]]
 	for cfg2 in [[Vector3(-49.0, 0.0, 0.0), 90.0], [Vector3(49.0, 0.0, 0.0), -90.0], [Vector3(0.0, 0.0, 49.0), 180.0]]:
-		art.cutout(_ridge_poly(0.2, side_mid, 150.0), 0.26, OLIVE_MID, cfg2[0] as Vector3, Vector3(0, float(cfg2[1]), 0), self, 0.10, {"tex": "board", "uv": 0.85})
+		art.cutout(_ridge_poly(0.2, side_mid, 150.0), 0.26, ridge_mid, cfg2[0] as Vector3, Vector3(0, float(cfg2[1]), 0), self, 0.10, {"tex": "board", "uv": 0.85})
 	# Pinos perimetrales (fuera de los límites jugables)
 	var pine_pts := [
 		[-29.2, -19.0, 8.2, "6e8a55"], [-29.6, -9.0, 7.0, "7d9660"], [-29.2, 2.0, 7.6, "6e8a55"],
@@ -1791,17 +1918,20 @@ func _win(wx: float, wy: float, z: float, lit: bool, k: float = 1.0, rot_y: floa
 func _build_villa() -> void:
 	# Fachada de la mansión al norte (z = -19.6)
 	var z := -19.6
-	var wall_col := Color("f0dcb8")
+	var th: Dictionary = _theme()
+	var wall_col: Color = Color(str(th.wall))
+	var roof_main: Color = Color(str(th.roof))
+	var roof_dark: Color = roof_main.darkened(0.18)
 	# Cuerpo central y alas
 	art.cutout(art.rounded_rect_points(-20.5, 0.0, 20.5, 6.6, 0.12, 3), 0.55, wall_col, Vector3(0, 0, z), Vector3.ZERO, self, 0.10, {"tex": "board", "uv": 0.7})
-	art.cutout(art.rounded_rect_points(-9.5, 6.5, 9.5, 8.4, 0.10, 3), 0.45, Color("e5cba2"), Vector3(0, 0, z + 0.02), Vector3.ZERO, self, 0.09, {"tex": "board", "uv": 0.7})
+	art.cutout(art.rounded_rect_points(-9.5, 6.5, 9.5, 8.4, 0.10, 3), 0.45, wall_col.darkened(0.08), Vector3(0, 0, z + 0.02), Vector3.ZERO, self, 0.09, {"tex": "board", "uv": 0.7})
 	# Tejados de cartón
-	art.cutout(PackedVector2Array([Vector2(-21.8, 6.55), Vector2(21.8, 6.55), Vector2(17.2, 9.3), Vector2(-17.2, 9.3)]), 0.60, Color("b8563a"), Vector3(0, 0, z + 0.05), Vector3.ZERO, self, 0.10, {"tex": "paper"})
-	art.cutout(PackedVector2Array([Vector2(-10.6, 8.35), Vector2(10.6, 8.35), Vector2(0.0, 10.6)]), 0.50, Color("9d4430"), Vector3(0, 0, z + 0.10), Vector3.ZERO, self, 0.09, {"tex": "paper"})
+	art.cutout(PackedVector2Array([Vector2(-21.8, 6.55), Vector2(21.8, 6.55), Vector2(17.2, 9.3), Vector2(-17.2, 9.3)]), 0.60, roof_main, Vector3(0, 0, z + 0.05), Vector3.ZERO, self, 0.10, {"tex": "paper"})
+	art.cutout(PackedVector2Array([Vector2(-10.6, 8.35), Vector2(10.6, 8.35), Vector2(0.0, 10.6)]), 0.50, roof_dark, Vector3(0, 0, z + 0.10), Vector3.ZERO, self, 0.09, {"tex": "paper"})
 	# Torres laterales
 	for tx in [-17.2, 17.2]:
-		art.cutout(art.rounded_rect_points(tx - 2.5, 0.0, tx + 2.5, 9.4, 0.08, 2), 0.62, Color("ead1a8"), Vector3(0, 0, z + 0.22), Vector3.ZERO, self, 0.10, {"tex": "board", "uv": 0.7})
-		art.cutout(PackedVector2Array([Vector2(tx - 3.1, 9.3), Vector2(tx + 3.1, 9.3), Vector2(tx, 11.5)]), 0.56, Color("7e3a2c"), Vector3(0, 0, z + 0.30), Vector3.ZERO, self, 0.09, {"tex": "paper"})
+		art.cutout(art.rounded_rect_points(tx - 2.5, 0.0, tx + 2.5, 9.4, 0.08, 2), 0.62, wall_col.lightened(0.04), Vector3(0, 0, z + 0.22), Vector3.ZERO, self, 0.10, {"tex": "board", "uv": 0.7})
+		art.cutout(PackedVector2Array([Vector2(tx - 3.1, 9.3), Vector2(tx + 3.1, 9.3), Vector2(tx, 11.5)]), 0.56, roof_main.darkened(0.3), Vector3(0, 0, z + 0.30), Vector3.ZERO, self, 0.09, {"tex": "paper"})
 		_win(tx, 7.8, z + 0.62, true, 1.5)
 		_win(tx, 4.6, z + 0.62, false, 1.4)
 		_win(tx, 1.9, z + 0.62, true, 1.2)
@@ -1812,8 +1942,8 @@ func _build_villa() -> void:
 	for wx3 in [-7.4, -4.4, 4.4, 7.4]:
 		_win(wx3, 5.0, z + 0.36, false, 1.25)
 	# Pórtico central con columnas
-	art.cutout(art.rounded_rect_points(-4.6, 4.4, 4.6, 6.8, 0.10, 2), 0.55, Color("f6e7c8"), Vector3(0, 0, z + 0.42), Vector3.ZERO, self, 0.09, {"tex": "board", "uv": 0.7})
-	art.cutout(PackedVector2Array([Vector2(-5.2, 6.7), Vector2(5.2, 6.7), Vector2(0.0, 8.2)]), 0.55, Color("b8563a"), Vector3(0, 0, z + 0.46), Vector3.ZERO, self, 0.09, {"tex": "paper"})
+	art.cutout(art.rounded_rect_points(-4.6, 4.4, 4.6, 6.8, 0.10, 2), 0.55, wall_col.lightened(0.08), Vector3(0, 0, z + 0.42), Vector3.ZERO, self, 0.09, {"tex": "board", "uv": 0.7})
+	art.cutout(PackedVector2Array([Vector2(-5.2, 6.7), Vector2(5.2, 6.7), Vector2(0.0, 8.2)]), 0.55, roof_main, Vector3(0, 0, z + 0.46), Vector3.ZERO, self, 0.09, {"tex": "paper"})
 	for cx in [-3.7, -1.35, 1.35, 3.7]:
 		art.box(Vector3(0.42, 4.5, 0.42), art.board(Color("f8ecd4"), {"tex": "board", "uv": 0.8}), Vector3(cx, 2.25, z + 0.72), Vector3.ZERO, self, "Column")
 		art.box(Vector3(0.62, 0.24, 0.62), art.board(Color("d8bd92"), {"tex": "board", "uv": 0.8}), Vector3(cx, 4.5, z + 0.72), Vector3.ZERO, self, "Cap")
@@ -1829,7 +1959,7 @@ func _build_villa() -> void:
 	art.box(Vector3(7.2, 0.14, 1.3), art.board(Color("e6d2ae"), {"tex": "board", "uv": 1.2}), Vector3(0, 0.07, -18.35), Vector3.ZERO, self, "Step")
 	art.box(Vector3(5.4, 0.14, 0.9), art.board(Color("d9c29b"), {"tex": "board", "uv": 1.2}), Vector3(0, 0.16, -18.7), Vector3.ZERO, self, "Step")
 	art.box(Vector3(1.9, 0.05, 4.6), art.board(Color("a83a2d"), {"tex": "paper", "uv": 1.0, "outline": 0.0}), Vector3(0, 0.045, -15.6), Vector3.ZERO, self, "Carpet")
-	art.stamp(self, "VILLA CARTÓN", Vector3(0, 6.0, z + 0.90), 0.30, art.CREAM)
+	art.stamp(self, str(th.name), Vector3(0, 6.0, z + 0.90), 0.30, art.CREAM)
 	# Banderines en las torres
 	for tx2 in [-17.2, 17.2]:
 		art.cutout(art.rect_points(tx2 - 0.04, 11.3, tx2 + 0.04, 12.6), 0.08, art.KRAFT_DEEP, Vector3(0, 0, z + 0.20), Vector3.ZERO, self, 0.02)
@@ -1977,6 +2107,9 @@ func _bunting_line(x0: float, y0: float, x1: float, y1: float, z: float, sag: fl
 
 
 func _build_covers_visual() -> void:
+	var th: Dictionary = _theme()
+	var hedge_a: Color = Color(str(th.hedge))
+	var hedge_b: Color = Color(str(th.hedge2))
 	var handled := ["fountain", "pedestal", "pool", "van", "greenhouse"]
 	for i in OBSTACLES.size():
 		var o: Dictionary = OBSTACLES[i]
@@ -1990,7 +2123,7 @@ func _build_covers_visual() -> void:
 		if tex == "hedge":
 			var hw: float = float(o.hw)
 			var hd: float = float(o.hd)
-			var col: Color = Color("6c914e") if i % 2 == 0 else Color("638748")
+			var col: Color = hedge_a if i % 2 == 0 else hedge_b
 			art.box(Vector3(hw * 2.0, h, hd * 2.0), art.board(col, {"tex": "board", "uv": 1.1}), Vector3(x, h * 0.5, z), Vector3.ZERO, self, "Hedge")
 			art.box(Vector3(hw * 2.0 + 0.16, 0.16, hd * 2.0 + 0.16), art.board(col.lightened(0.12), {"tex": "board", "uv": 1.1}), Vector3(x, h + 0.02, z), Vector3.ZERO, self, "HedgeTop")
 			art.blob_shadow(self, Vector3(x, 0.02, z), hw * 2.5, hd * 3.2, 0.34)
@@ -2059,7 +2192,9 @@ func _build_hide_zones() -> void:
 
 
 func _bush(bx: float, bz: float, s: float, dark: bool, ang: float) -> void:
-	var col: Color = Color("4d7a3f") if dark else Color("5f8f4a")
+	var thb: Dictionary = _theme()
+	var bcol: Color = Color(str(thb.bush))
+	var col: Color = bcol.darkened(0.12) if dark else bcol.lightened(0.06)
 	for cross in 2:
 		var rr: float = ang + (0.0 if cross == 0 else PI * 0.5)
 		for k in 3:
@@ -2091,7 +2226,7 @@ func _build_camera() -> void:
 	cam.name = "PlayerCamera"
 	cam.position = player_pos + Vector3(0.0, EYE_HEIGHT, 0.0)
 	cam.rotation_degrees = Vector3(-2.0, 0.0, 0.0)
-	cam.fov = FOV_NORMAL
+	cam.fov = float(Settings.fov)
 	cam.near = 0.08
 	cam.far = 180.0
 	add_child(cam)
@@ -2106,7 +2241,7 @@ func _build_viewmodel() -> void:
 	_vm.scale = Vector3.ONE * 0.34
 	cam.add_child(_vm)
 	_vm_rest = _vm.position
-	var sniper: Node3D = art.make_sniper()
+	var sniper: Node3D = art.make_sniper(CharactersScript.sniper_palette(Settings.character_id))
 	var rifle: Node3D = sniper.get_node("Rifle")
 	sniper.remove_child(rifle)
 	sniper.free()
